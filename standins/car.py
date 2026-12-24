@@ -31,11 +31,20 @@ SOURCES = {0x0c7: (0x24, 0x0e, 1)}  # connection -> block, instance, number of t
 CONTROLLER, KNOB, BUTTONS = (0xe5, 0x03), 0xc46, 0xc47
 TILTS = {'up': 1, 'right': 4, 'down': 7, 'left': 10}
 RELEASE_AFTER = 0.15
+# the car's own values for apps in iDrive's menu; vehicle.c passes them on. The gears, the speed and PDCStatus (1: park assist on, 2: off) are what a real car sends; the calls are not checked
+GEARS = {'N': 1, 'R': 2, 'P': 3, 'D': 5}
+VEHICLE = {'driving.gear': 3, 'driving.speedActual': 0, 'communication.callStatus0': 0, 'communication.callStatus1': 0, 'sensors.PDCStatus': 2}
 folder, log = pathlib.Path(sys.argv[1]), open(sys.argv[2], 'w', buffering=1)
 
 
 def note(*words):
     print(f'{time.monotonic():.3f}', *words, file=log)
+
+
+def tell_vehicle():
+    new = folder / 'vehicle.new'
+    new.write_text(''.join('%s {"%s":%d}\n' % (name, 'state' if 'call' in name else name.split('.')[1], value) for name, value in VEHICLE.items()))
+    new.replace(folder / 'vehicle')
 
 
 def pack(kind, body):
@@ -73,12 +82,25 @@ class Car:
         return status(*CONTROLLER, BUTTONS, STATE[(*CONTROLLER, BUTTONS)])
 
     def press(self, words):
-        """turn N, push, up, down, left, right, button 1-7 (with hold or let before it: only down or up), off (the car switches off: programs save), or say BLOCK INSTANCE FUNCTION DATA (hex)"""
+        """turn N, push, up, down, left, right, button 1-7 (with hold or let before it: only down or up), off (the car switches off: programs save),
+        gear P, R, N or D, speed KMH, call on, off or switch, parking on or off (park assist), or say BLOCK INSTANCE FUNCTION DATA (hex)"""
         words = iter(words)
         for word in words:
             release, how = None, word if word in ('hold', 'let') else None
             if how:
                 word = next(words)
+            if word in ('gear', 'speed', 'call', 'parking'):
+                value = next(words)
+                if word == 'gear':
+                    VEHICLE['driving.gear'] = GEARS[value]
+                elif word == 'speed':
+                    VEHICLE['driving.speedActual'] = int(value)
+                elif word == 'call':
+                    VEHICLE['communication.callStatus0'] = {'on': 1, 'off': 0, 'switch': 1 - VEHICLE['communication.callStatus0']}[value]
+                else:
+                    VEHICLE['sensors.PDCStatus'] = {'on': 1, 'off': 2}[value]
+                tell_vehicle()
+                continue
             if word == 'turn':
                 self.position = (self.position + int(next(words))) % 0x10000
                 answer = self.knob()
@@ -184,6 +206,7 @@ class Car:
 
 
 folder.mkdir(parents=True, exist_ok=True)
+tell_vehicle()
 poll = selectors.DefaultSelector()
 for name in ('IMC_Vmost_socket', 'IMC_Vmost_socket_high'):
     path = folder / name

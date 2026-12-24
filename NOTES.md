@@ -1,6 +1,6 @@
 # What we found out about BMW's software
 
-Seen in the emulator and in the program files (software `202402191339`). Only what was needed so far.
+Seen in the emulator and in the program files (software `201806271558`). Only what was needed so far.
 
 ## Messages between the parts of the car (MOST, through `vmostd`)
 

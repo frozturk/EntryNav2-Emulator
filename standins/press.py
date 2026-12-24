@@ -1,5 +1,6 @@
 """Use the iDrive controller of the running emulator, as root in WSL: python3 press.py turn 1 push button 2
-turn N (minus: left), push, up, down, left, right, button 1-7, hold or let before one of these: only down or up, say BLOCK INSTANCE FUNCTION DATA (hex)"""
+turn N (minus: left), push, up, down, left, right, button 1-7, hold or let before one of these: only down or up,
+gear P/R/N/D, speed KMH, call on/off/switch, parking on/off (park assist), say BLOCK INSTANCE FUNCTION DATA (hex)"""
 import socket
 import sys
 

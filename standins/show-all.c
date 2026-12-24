@@ -67,6 +67,7 @@ static void listen_at(const char *path) { struct sockaddr_un here = {.sun_family
 static const struct { uint32_t key; const char *words; } keys[] = {
   {KEY_RIGHT, "turn 1"}, {KEY_DOWN, "turn 1"}, {KEY_LEFT, "turn -1"}, {KEY_UP, "turn -1"}, {KEY_ENTER, "push"}, {KEY_SPACE, "push"},
   {KEY_W, "up"}, {KEY_A, "left"}, {KEY_S, "down"}, {KEY_D, "right"},
+  {KEY_P, "gear P speed 0"}, {KEY_R, "gear R speed 0"}, {KEY_F, "gear D speed 50"}, {KEY_C, "call switch"},
   {KEY_M, "button 1"}, {KEY_BACKSPACE, "button 2"}, {KEY_O, "button 3"},
   {KEY_1, "button 1"}, {KEY_2, "button 2"}, {KEY_3, "button 3"}, {KEY_4, "button 4"}, {KEY_5, "button 5"}, {KEY_6, "button 6"}, {KEY_7, "button 7"}};
 static void tell(const char *how, const char *words) { char text[32]; int n = snprintf(text, sizeof text, "%s%s", how, words);
@@ -79,6 +80,7 @@ static void tell(const char *how, const char *words) { char text[32]; int n = sn
 static bool is_down[sizeof keys / sizeof *keys]; static struct wl_event_source *again; static const char *turning;
 static int turn_again(void *u) { (void)u; if (turning) { tell("", turning); wl_event_source_timer_update(again, 60); } return 0; }
 static void change(size_t i, bool on) { const char *words = keys[i].words; if (is_down[i] == on) return; is_down[i] = on;
+  if (!strncmp(words, "gear", 4) || !strncmp(words, "call", 4)) { if (on) tell("", words); return; }
   if (strncmp(words, "turn", 4)) { tell(on ? "hold " : "let ", words); return; }
   if (on) { tell("", words); turning = words; wl_event_source_timer_update(again, 350); } else if (turning == words) turning = NULL; }
 static void on_key(struct weston_keyboard_grab *g, const struct timespec *t, uint32_t key, uint32_t state) { (void)g; (void)t;

@@ -15,12 +15,14 @@ gcc -D_GNU_SOURCE -shared -fPIC -Wall -Wextra -o show-all.so "$H/show-all.c" -I/
 /opt/cp-tools/gcc-4.7 -std=gnu99 -O2 -fPIC -shared -Wall -Wextra -Wno-format -o log.so "$H/log.c" -lrt
 /opt/cp-tools/gcc-4.7 -std=gnu99 -O2 -fPIC -shared -Wall -Wextra -Wno-format -DWHOLE_LOG -o log-all.so "$H/log.c" -lrt
 gcc -O2 -Wall -Wextra -o bridge "$H/bluetooth/bridge.c"
+/opt/cp-tools/gcc-4.7 -std=gnu99 -O2 -fPIC -shared -Wall -Wextra -o "$R/gl/sound-limit.so" "$H/bluetooth/sound-limit.c" -ldl -L"$R/usr/lib" -l:libasound.so.2 -Wl,--allow-shlib-undefined
 gcc -O2 -Wall -Wextra -static -o to-speakers "$H/bluetooth/to-speakers.c"; cp to-speakers "$H/bluetooth/asound.conf" "$R/gl/"
 /opt/cp-tools/gcc-4.7 -std=gnu99 -O2 -fPIC -shared -Wall -Wextra -o shaders.so "$H/shaders.c" -ldl -Wl,--allow-shlib-undefined
 /opt/cp-tools/gcc-4.7 -std=gnu99 -O2 -fPIC -shared -Wall -Wextra -o folders.so "$H/folders.c"
+/opt/cp-tools/gcc-4.7 -std=gnu99 -O2 -fPIC -shared -Wall -Wextra -o vehicle.so "$H/vehicle.c" -ldl
 /opt/cp-tools/gcc-4.7 -std=gnu99 -O2 -fPIC -shared -Wall -Wextra -o capture.so "$H/capture.c" -Wl,--allow-shlib-undefined -ldl
 python3 "$H/make-shaders.py" "$R/opt/hmi/data/ro" "$R/mock/shaders"
-cp capture.so folders.so ilm.so settings.so log.so log-all.so shaders.so "$R/gl/"; cp -L "$G/lib/arm-linux-gnueabihf/ld-linux-armhf.so.3" "$R/gl/ld.so"
+cp capture.so folders.so ilm.so settings.so log.so log-all.so shaders.so vehicle.so "$R/gl/"; cp -L "$G/lib/arm-linux-gnueabihf/ld-linux-armhf.so.3" "$R/gl/ld.so"
 [ -e "$R/opt/hmi/bin/HmiMain3D.evo" ] || { python3 "$H/use-new-loader.py" "$R/opt/hmi/bin/HmiMain3D" "$R/opt/hmi/bin/HmiMain3D.evo"; chmod 755 "$R/opt/hmi/bin/HmiMain3D.evo"; }
 python3 "$H/make-coding.py" "$R/opt/hmi/lib/libhmicoding.so" "$R/mock"
 # BMW's programs start shell commands themselves, which needs a shell for this PC; the network check always says "up"

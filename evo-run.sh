@@ -11,12 +11,17 @@ mkdir -p /home/cpbuild/evo-shots
 exec 9> "$R.lock"; flock -n 9 || { echo "the emulator is already running"; exit 1; }
 # Bluetooth, if an adapter is lent to WSL (EVO_BT=0: none): a pretend serial port for BMW's Bluetooth program. Adapters exist
 # only outside the emulator's own network, so this part stays outside; it ends with the emulator
-PORT=; BRIDGE=/home/cpbuild/evo-build/bridge
-if [ "${EVO_BT:-1}" != 0 ] && [ -x $BRIDGE ] && [ -e /sys/class/bluetooth/hci0 ]; then
+# EVO_BT=fake: a pretend phone instead of an adapter, see standins/bluetooth/fake-phone.py
+PORT=; BRIDGE=/home/cpbuild/evo-build/bridge; FAKE=
+if [ "${EVO_BT:-1}" = fake ]; then
+  FAKE=/home/cpbuild/evo-fake-phone; mkdir -p $FAKE/mock $FAKE/PIM; rm -f /run/evo-bt-port
+  setpriv --pdeathsig KILL /home/cpbuild/bumble/bin/python "$(dirname "$0")/standins/bluetooth/fake-phone.py" run /run/evo-bt-port /home/cpbuild/evo-shots/fake-phone.log 2> /home/cpbuild/evo-shots/bluetooth.err 9>&- &
+  for i in $(seq 100); do [ -s /run/evo-bt-port ] && break; sleep 0.1; done; PORT=$(cat /run/evo-bt-port 2>/dev/null); echo "pretend phone on ${PORT:-failed}"
+elif [ "${EVO_BT:-1}" != 0 ] && [ -x $BRIDGE ] && [ -e /sys/class/bluetooth/hci0 ]; then
   hciconfig hci0 down; rm -f /run/evo-bt-port; setpriv --pdeathsig KILL $BRIDGE 0 /run/evo-bt-port /home/cpbuild/evo-shots/bluetooth.log 2> /home/cpbuild/evo-shots/bluetooth.err 9>&- &
   for i in $(seq 20); do [ -s /run/evo-bt-port ] && break; sleep 0.1; done; PORT=$(cat /run/evo-bt-port 2>/dev/null); echo "Bluetooth port ${PORT:-failed}"
 fi
-export PORT
+export PORT FAKE
 exec timeout -k 5 "$T" unshare --mount --net --ipc --uts --pid --fork --kill-child bash -c '
 R=$1
 mount --make-rprivate /
@@ -28,6 +33,9 @@ mkdir -p "$R/var/volatile/tmp" "$R/dev/shm" "$R/dev/mqueue" "$R/dev/pts" "$R/run
 chmod 1777 "$R/tmp" "$R/dev/shm"; mount -t tmpfs tmpfs "$R/dev/shm"; mount -t mqueue mqueue "$R/dev/mqueue"
 for n in null zero full random urandom tty; do touch "$R/dev/$n"; mount --bind "/dev/$n" "$R/dev/$n"; done
 [ -z "$PORT" ] || { touch "$R/dev/ttyBT"; mount --bind "$PORT" "$R/dev/ttyBT"; }
+# paired phones and contacts of real phones stay out of it: BMW'"'"'s programs see other folders in their place
+[ -z "$FAKE" ] || { for f in "$R"/mock/*; do case $f in */BT_DEVICE_LIST|*/TEL_VOLUME_LIST) ;; *) cp -au "$f" "$FAKE/mock/";; esac; done
+  mount --bind "$FAKE/mock" "$R/mock"; mount --bind "$FAKE/PIM" "$R/var/local/data/PIM"; }
 touch "$R/dev/kmsg"; ln -s /proc/self/fd "$R/dev/fd"
 ip link set lo up
 # a pretend car network (names and addresses from net-init.sh); nothing is connected to its other end

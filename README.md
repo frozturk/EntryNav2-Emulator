@@ -19,12 +19,12 @@ BMW's own iDrive software, running on a Windows PC. Not a copy of the design: th
 ## What you need
 
 - Windows 11 with WSL 2, and a car with an EntryNav2 head unit that you can log in to over SSH
-- A WSL distribution called `EntryNav2-Build` (Ubuntu 24.04)
+- An Ubuntu 24.04 in WSL, the Linux inside Windows, called `EntryNav2-Build`. BMW's programs are Linux programs and run in there. Create it once with `wsl --install -d Ubuntu-24.04 --name EntryNav2-Build` (if `--name` is unknown, run `wsl --update` first). Keep the name: the scripts use it
 - In it: GCC 4.7 for ARM (`armhf`, from Debian Wheezy) as `/opt/cp-tools/gcc-4.7`, and QEMU's user mode as `/opt/armtools/usr/bin/qemu-arm-static`
 - The other tools: run `standins/get-tools.sh` as root in that distribution
 - The reference to Vita3K, for the shaders: `git submodule update --init` in this folder (about 20 MB)
 
-There is no installer yet. So far this has run on one PC, with the software of one car (F20, `202402191339`). Other versions may need changes.
+There is no installer yet. So far this has run on one PC, with the software of one car (F20, `201806271558`). Other versions may need changes.
 
 ## Copy the files from the car
 
@@ -51,9 +51,16 @@ The files end up in `car-<date>/rootfs.tar.gz`. Extract it in Linux to `/home/cp
 | M, Backspace, O | menu, back, options (buttons 1, 2, 3) |
 | 4 | media; 5, 6 and 7 are the other direct buttons |
 
+| Key | The car says |
+|---|---|
+| P | gear P, standing still (also at the start) |
+| R | reverse |
+| F | gear D, 50 km/h |
+| C | a call begins or ends |
+
 A key stays down as long as you hold it, and a held arrow key keeps turning.
 
-Not there: clock, vehicle data, navigation maps. iDrive itself makes no sound: in the car the amplifier makes the gongs.
+Only apps in iDrive's menu hear about gear, speed and calls, not iDrive's own pages. Not there: clock, other vehicle data, navigation maps. iDrive itself makes no sound: in the car the amplifier makes the gongs.
 
 ## A real phone over Bluetooth
 
@@ -65,6 +72,17 @@ Not there: clock, vehicle data, navigation maps. iDrive itself makes no sound: i
 - Not working: the sound of calls (in the car it goes over a separate line of the Bluetooth chip), a microphone, BMW Apps such as Spotify (they need Apple's chip). Not tested: contacts, recent calls, messages.
 
 Private data stays on the PC, outside this folder: paired phones with their keys in `/home/cpbuild/evo-root/mock/BT_DEVICE_LIST`, contacts in `/home/cpbuild/evo-root/var/local/data/PIM`. To forget the phone: "Manage mobile devices" in iDrive, or delete these. The Bluetooth programs' logs are only in memory; `bluetooth.log` leaves contents and keys out.
+
+## A pretend phone over Bluetooth
+
+For testing calls without a phone or a Bluetooth adapter. BMW's Bluetooth programs talk to a pretend chip with a pretend phone near it, "Test iPhone". Install its library once, as root in WSL: `apt-get install python3-venv; python3 -m venv /home/cpbuild/bumble; /home/cpbuild/bumble/bin/pip install bumble==0.0.236`.
+
+Start with `EVO_BT=fake` (`EVO_BT=fake EVO_WINDOW=1 EVO_SECONDS=600 bash standins/run.sh`), then tell the phone what to do with `python3 standins/bluetooth/fake-phone.py WORD`:
+
+- `pair` once, while iDrive shows "Connect new telephone"; press Enter on OK. Close the emulator normally afterwards. From then on it connects by itself
+- `ring`, `answer`, `dial`, `hangup`, `leave` (disconnect), `connect`
+
+Ringing, accepting with the controller, the call screen, hanging up and calling out work, with BMW's ringtone on the PC's speakers. Not there: voices, contacts, music. Its pairing is in `/home/cpbuild/evo-fake-phone`; the lists of real phones are not touched. Log: `/home/cpbuild/evo-shots/fake-phone.log`.
 
 ## Add your own plugin
 
@@ -100,7 +118,7 @@ What we found out about BMW's messages is in [NOTES.md](NOTES.md).
 
 ## How it works
 
-For tests without a window: `standins/run.sh` runs 45 seconds on an invisible screen (`EVO_SECONDS` sets how long). `standins/press.py turn 1 push` presses keys from a script; `hold push` and `let push` press and let go. Pictures and the car's messages (`car.log`) land in `/home/cpbuild/evo-shots`, iDrive's log in `/home/cpbuild/evo-root/evo-out.log`. Only one emulator runs at a time.
+For tests without a window: `standins/run.sh` runs 45 seconds on an invisible screen (`EVO_SECONDS` sets how long). `standins/press.py turn 1 push` presses keys from a script; `hold push` and `let push` press and let go; `gear R`, `speed 30`, `call on` and `parking on` (park assist) change what the car says. Pictures and the car's messages (`car.log`) land in `/home/cpbuild/evo-shots`, iDrive's log in `/home/cpbuild/evo-root/evo-out.log`. Only one emulator runs at a time.
 
 It draws on the PC's graphics card (NVIDIA if there is one): ARM programs have no driver for it, so they send their drawing commands to `virgl_test_server` on the PC side. About 40 pictures a second while moving, against 1 to 3 with the processor. `EVO_GPU=0` uses the processor. `FRAMES` in iDrive's log counts the pictures of each second.
 
@@ -113,11 +131,14 @@ Real BMW programs: `HmiMain3D`, `vmostd`, `sd-daemon`, `PersistencyManager`, D-B
 | `make-coding.py`, `settings.c` | the car's coding and stored settings: BMW's `Rueko` defaults plus F20, 1440x540, English and the iDrive 6 design (`HMI_ID_VERSION_id6_light`; `id5_plus_plus` is the older design with six small tiles). Not a real car's coding. Says that Apple's chip is there but iAP isn't used, or BMW's player refuses iPhones |
 | `make-shaders.py`, `shaders.c` | shaders compiled for the car's graphics chip (PowerVR SGX), translated instruction by instruction to GLSL. 1,703 of 1,728 work; the other 25 draw nothing (mostly parking sensors, energy flow, other models). `run.sh` prints them. The instruction patterns come from [Vita3K](https://github.com/Vita3K/Vita3K) |
 | `capture.c` | nothing: it counts frames and records one frame step by step into `/mock/frame` when `/mock/capture` exists, for finding wrong shaders |
+| `vehicle.c` | the car's values for apps in the menu (`driving.gear`, `driving.speedActual`, `communication.callStatus0` and `1`, `sensors.PDCStatus`): passes on what `car.py` writes, through BMW's own function. The gears (1 N, 2 R, 3 P, 5 D), the speed and park assist (1 on, 2 off) look as in a real car; the form of the calls is assumed |
 | `folders.c` | listing folders, which fails for 32-bit programs in QEMU |
 | `log.c` | BMW's log service; prints iDrive's messages. `log-all.so` is the same for the Bluetooth programs |
 | `pc-sound.py` | the car's speakers: plays what the programs send on the PC |
 | `bluetooth/bridge.c` | the serial port of the car's Bluetooth chip (`/dev/ttyBT`): passes everything to the PC's adapter and answers the car chip's own commands itself |
 | `bluetooth/asound.conf`, `to-speakers.c` | the car's sound outputs for BMW's own programs; everything goes to `pc-sound.py` |
+| `bluetooth/fake-phone.py` | the Bluetooth chip and a phone, for `EVO_BT=fake`; made with [Bumble](https://github.com/google/bumble) |
+| `bluetooth/sound-limit.c` | the size of the sound buffer that the car's sound card would choose; without it BMW's phone program ends at the first ringtone |
 | `bluetooth/lend.ps1` | nothing: it lends the PC's adapter to WSL and takes it back |
 | `evo-run.sh` | the car's internal network (`vbr0.73`, `vbr0.77`), `/sys`, `/dev` |
 
