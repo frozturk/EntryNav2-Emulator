@@ -1,0 +1,23 @@
+# Copied from the car: BMW's software, and possibly the VIN. Never publish
+/car-*/
+/bmw-files/
+/listing.json
+/copy-progress.txt
+rootfs*
+*.tar
+*.tar.gz
+*.so
+*.so.*
+*.shd
+
+# Logins, keys, phones
+.env
+*.key
+*.pem
+BT_DEVICE_LIST*
+PIM/
+
+# This PC only
+/addons.txt
+*.log
+__pycache__/

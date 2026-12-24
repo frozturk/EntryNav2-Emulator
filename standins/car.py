@@ -1,0 +1,227 @@
+"""Pretend to be the rest of the car: takes the place of BMW's ipcvmost, which needs the car's second processor.
+python3 car.py FOLDER_WITH_SOCKETS LOG KEYS    KEYS: a socket that takes the words of press.py
+
+A message is: magic, 0x67 + length (3 bytes), kind, body. A MOST message (kind 2) has its data first, then
+address (2 bytes), function block, instance, function (2 bytes), operation, 0."""
+import pathlib
+import selectors
+import socket
+import struct
+import sys
+import time
+
+MAGIC, IDRIVE, CAR = bytes.fromhex('b6421d5d'), 0x100, 0x101
+NETWORK_ON, MOST, REGISTER, DEREGISTER, SHADOW, CONFIGURED = 0, 2, 4, 5, 7, 9
+GET, START_RESULT, START_RESULT_ACK, STATUS, RESULT_ACK = 1, 2, 6, 0x0c, 0x0d  # a method's result has STATUS' number
+POWER = 0xf1  # the block where BMW's own programs hear about power; its message 1: switching off
+# what the car says when iDrive asks, and once by itself: (block, instance, function) -> data
+STATE = {
+    (0xd1, 0x02, 0x430): b'\x03',  # power mode: full on, user on
+    (0xd1, 0x02, 0x434): bytes([99]),  # power mode in detail: full on, user on
+    (0xd1, 0x02, 0x432): b'\x01',  # early video: stopped
+    (0x22, 0x02, 0x005): bytes(2),  # amplifier: the list of what is out of order, empty. Without it iDrive shows "No warning tones"
+}
+# sound: iDrive asks the connection master to connect a source to the speakers; that one tells the source's program to get a
+# sound line, which it asks the stream manager for, and then to play
+CONNECTIONS, BUILD, REMOVE, TABLE, PLAYING = (0x03, 0x00), 0x053, 0x054, 0xc03, 2
+STREAMS, GET_LINE, GIVE_LINE_BACK = (0xf3, 0x08), 0x200, 0x201
+ALLOCATE, DEALLOCATE, ACTIVITY, OFF, ON = 0x101, 0x102, 0x103, 0, 2
+SOURCES = {0x0c7: (0x24, 0x0e, 1)}  # connection -> block, instance, number of the source: Bluetooth music
+# the iDrive controller: block, instance, functions
+CONTROLLER, KNOB, BUTTONS = (0xe5, 0x03), 0xc46, 0xc47
+TILTS = {'up': 1, 'right': 4, 'down': 7, 'left': 10}
+RELEASE_AFTER = 0.15
+folder, log = pathlib.Path(sys.argv[1]), open(sys.argv[2], 'w', buffering=1)
+
+
+def note(*words):
+    print(f'{time.monotonic():.3f}', *words, file=log)
+
+
+def pack(kind, body):
+    return MAGIC + struct.pack('>II', 0x67000000 | len(body), kind) + body
+
+
+def message(block, instance, function, operation, data):
+    note('->', f'{block:02x}.{instance:02x}.{function:03x}.{operation:x}', data.hex(' '))
+    address = CAR if operation == START_RESULT else IDRIVE  # an answer goes back to the address in the request
+    return pack(MOST, data + struct.pack('>HBBHBB', address, block, instance, function, operation, 0))
+
+
+def status(block, instance, function, data):
+    return message(block, instance, function, STATUS, data)
+
+
+class Car:
+    def __init__(self, client):
+        self.client, self.buffer, self.blocks = client, b'', {(b, i) for b, i, _ in STATE} | {CONTROLLER}
+        self.offered = set()  # what BMW's own programs here offer, such as Bluetooth
+        self.sequence, self.position = 0, 0x4000
+        self.playing, self.asked = None, b''  # the connection that plays, and iDrive's request for it
+        self.held = set()  # push, tilts and buttons that are down
+        self.knob(), self.buttons()
+        client.sendall(pack(NETWORK_ON, struct.pack('>H', IDRIVE)) + pack(CONFIGURED, b'\x01'))
+
+    def knob(self):
+        self.sequence = self.sequence % 254 + 1
+        push, tilt = int('push' in self.held), next((t for w, t in TILTS.items() if w in self.held), 0)
+        STATE[(*CONTROLLER, KNOB)] = struct.pack('>BHBBBBB', self.sequence, self.position, push, tilt, 0, 0, 0)
+        return status(*CONTROLLER, KNOB, STATE[(*CONTROLLER, KNOB)])
+
+    def buttons(self):
+        STATE[(*CONTROLLER, BUTTONS)] = bytes(int(n in self.held) for n in range(1, 8))
+        return status(*CONTROLLER, BUTTONS, STATE[(*CONTROLLER, BUTTONS)])
+
+    def press(self, words):
+        """turn N, push, up, down, left, right, button 1-7 (with hold or let before it: only down or up), off (the car switches off: programs save), or say BLOCK INSTANCE FUNCTION DATA (hex)"""
+        words = iter(words)
+        for word in words:
+            release, how = None, word if word in ('hold', 'let') else None
+            if how:
+                word = next(words)
+            if word == 'turn':
+                self.position = (self.position + int(next(words))) % 0x10000
+                answer = self.knob()
+            elif word == 'off':
+                answer = b''.join(status(*b, 1, b'') for b in sorted(self.blocks) if b[0] == POWER)
+            elif word == 'say':
+                answer = status(*(int(next(words), 16) for _ in range(3)), bytes.fromhex(next(words)))
+            else:
+                what, state = (int(next(words)), self.buttons) if word == 'button' else (word, self.knob)
+                if what not in TILTS and what != 'push' and what not in range(1, 8):
+                    raise ValueError(word)
+                (self.held.discard if how == 'let' else self.held.add)(what)
+                answer = state()
+                if not how:
+                    release = state
+            self.client.sendall(answer)
+            if release:
+                time.sleep(RELEASE_AFTER)
+                self.held.discard(what)
+                self.client.sendall(release())
+
+    def registry(self):
+        """The network master's list of who is there: iDrive's own services, and as part of the car everything else it wants."""
+        entries = b''.join(struct.pack('>HBB', IDRIVE if b in self.offered else CAR, *b) for b in sorted(self.blocks | self.offered))
+        return status(2, 0, 0xa00, b'\x01') + status(2, 0, 0xa01, entries)
+
+    def announce(self):
+        self.client.sendall(self.registry() + b''.join(status(*key, value) for key, value in STATE.items()))
+
+    def table(self):
+        STATE[(*CONNECTIONS, TABLE)] = bytes(2) + (struct.pack('>HB', self.playing, PLAYING) if self.playing else b'')
+        return status(*CONNECTIONS, TABLE, STATE[(*CONNECTIONS, TABLE)])
+
+    def stop_source(self):
+        if self.playing in SOURCES:
+            *source, number = SOURCES[self.playing]
+            self.client.sendall(message(*source, ACTIVITY, START_RESULT, bytes([number, OFF])) + message(*source, DEALLOCATE, START_RESULT, bytes([number])))
+        self.playing = None
+
+    def sound(self, block, instance, function, operation, data):
+        """The parts of the car between iDrive, the program that plays, and the speakers. True: was meant for them"""
+        if (block, instance) == CONNECTIONS and operation == START_RESULT_ACK and function in (BUILD, REMOVE):
+            connection = int.from_bytes(data[2:4], 'big')
+            if function == REMOVE:
+                if connection == self.playing:
+                    self.stop_source()
+            elif connection in SOURCES and SOURCES[connection][:2] in self.offered:
+                if connection != self.playing:
+                    self.stop_source()
+                    self.playing, self.asked = connection, data[:4]
+                    *source, number = SOURCES[connection]
+                    self.client.sendall(message(*source, ALLOCATE, START_RESULT, bytes([number])))
+                    return True  # iDrive gets its answer when the source plays
+            else:
+                self.stop_source()
+            self.client.sendall(message(block, instance, function, RESULT_ACK, data[:4]) + self.table())
+        elif (block, instance) == STREAMS and operation == START_RESULT and function in (GET_LINE, GIVE_LINE_BACK):
+            self.client.sendall(status(block, instance, function, data[:4] + bytes([0, 1, 2, 3]) if function == GET_LINE else data[:3]))
+        elif self.playing in SOURCES and (block, instance) == SOURCES[self.playing][:2] and function in (ALLOCATE, ACTIVITY) and operation >= STATUS:
+            if operation == STATUS and function == ALLOCATE:
+                self.client.sendall(message(block, instance, ACTIVITY, START_RESULT, bytes([data[0], ON])))
+            elif operation == STATUS and data[1] == ON:
+                self.client.sendall(message(*CONNECTIONS, BUILD, RESULT_ACK, self.asked) + self.table())
+        else:
+            return False
+        return True
+
+    def receive(self, data):
+        self.buffer += data
+        while len(self.buffer) >= 12:
+            length, kind = struct.unpack('>II', self.buffer[4:12])
+            length &= 0xffffff
+            if len(self.buffer) < 12 + length:
+                return
+            body, self.buffer = self.buffer[12:12 + length], self.buffer[12 + length:]
+            self.handle(kind, body)
+
+    def handle(self, kind, body):
+        if kind != MOST or len(body) < 8:
+            note({REGISTER: 'offers', DEREGISTER: 'withdraws', SHADOW: 'wants'}.get(kind, f'kind {kind}'), body.hex(' '))
+            if kind == SHADOW:  # iDrive wants news from this block: say that it is there, and how things are
+                if body[0] != 2:
+                    self.blocks.add((body[0], body[1]))
+                self.announce()
+            elif kind in (REGISTER, DEREGISTER):
+                (self.offered.add if kind == REGISTER else self.offered.discard)((body[0], body[1]))
+                self.client.sendall(self.registry())
+            return
+        address, block, instance, function, operation, _ = struct.unpack('>HBBHBB', body[-8:])
+        # news from BMW's own programs can hold names, numbers and messages from a phone: only their length goes into the log
+        private = (block, instance) in self.offered and function > ACTIVITY
+        note('<-', f'{address:04x} {block:02x}.{instance:02x}.{function:03x}.{operation:x}', f'({len(body) - 8} bytes)' if private else body[:-8].hex(' '))
+        if self.sound(block, instance, function, operation, body[:-8]):
+            return
+        if (block, function) == (2, 0xa01):
+            self.announce()
+        elif function == 0x001:  # iDrive subscribes: control, its address, then the functions it wants to hear about
+            for wanted, in struct.iter_unpack('>H', body[3:-8]):
+                if (block, instance, wanted) in STATE:
+                    self.client.sendall(status(block, instance, wanted, STATE[block, instance, wanted]))
+        elif operation == GET and (block, instance, function) in STATE:
+            self.client.sendall(status(block, instance, function, STATE[block, instance, function]))
+
+
+folder.mkdir(parents=True, exist_ok=True)
+poll = selectors.DefaultSelector()
+for name in ('IMC_Vmost_socket', 'IMC_Vmost_socket_high'):
+    path = folder / name
+    path.unlink(missing_ok=True)
+    server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    server.bind(str(path))
+    path.chmod(0o777)
+    server.listen()
+    poll.register(server, selectors.EVENT_READ, (name, None))
+keys = pathlib.Path(sys.argv[3])
+keys.unlink(missing_ok=True)
+listener = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+listener.bind(str(keys))
+poll.register(listener, selectors.EVENT_READ, ('keys', None))
+current = None
+while True:
+    for key, _ in poll.select():
+        name, car = key.data
+        if name == 'keys':
+            words = listener.recv(4096).decode().split()
+            note('keys', *words)
+            try:
+                current.press(words)
+            except (AttributeError, KeyError, ValueError, StopIteration, OSError) as error:
+                note('keys failed', repr(error))
+            continue
+        if key.fileobj.getsockopt(socket.SOL_SOCKET, socket.SO_ACCEPTCONN):
+            client, _ = key.fileobj.accept()
+            note(name, 'connected')
+            car = None if 'high' in name else Car(client)
+            current = car or current
+            poll.register(client, selectors.EVENT_READ, (name, car))
+            continue
+        data = key.fileobj.recv(65536)
+        if not data:
+            note(name, 'closed')
+            poll.unregister(key.fileobj)
+        elif car:
+            car.receive(data)
+        else:
+            note(name, data.hex(' '))

@@ -1,0 +1,4 @@
+[submodule "vita3k"]
+	path = vita3k
+	url = https://github.com/Vita3K/Vita3K.git
+	shallow = true
