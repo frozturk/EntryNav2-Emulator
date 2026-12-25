@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Car buttons</title>
+<style>
+  :root { color-scheme: dark; --ring: #e8551c }
+  * { box-sizing: border-box }
+  body { margin: 0; min-height: 100vh; background: #16181b; color: #e9e9e6; font: 14px/1.4 "Segoe UI", system-ui, sans-serif; user-select: none; display: grid; place-items: start center }
+  main { width: min(400px, 100%); padding: 16px; display: grid; gap: 16px }
+  #state { min-height: 20px; color: #b3b6b8 }
+  #state b { color: #e9e9e6; font-weight: 600 }
+  button { font: inherit; color: inherit; background: #2a2d31; border: 1px solid #40454a; border-radius: 8px; padding: 11px 6px; cursor: pointer; touch-action: none }
+  button:disabled { opacity: .4; cursor: default }
+  button:hover:enabled { background: #343840 }
+  button:active, button.down { background: var(--ring); border-color: var(--ring); color: #fff }
+  button:focus-visible { outline: 2px solid #fff; outline-offset: 2px }
+  .row { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 8px }
+  .car button { font-weight: 600; letter-spacing: .04em; font-size: 13px }
+  .knob { position: relative; width: 250px; height: 250px; margin: 0 auto; border-radius: 50%; background: #202327; border: 1px solid #40454a }
+  .knob button { position: absolute; padding: 0 }
+  .tilt { width: 54px; height: 40px; background: none; border: 0; color: #b3b6b8 }
+  #push { left: 62px; top: 62px; width: 124px; height: 124px; border-radius: 50%; background: radial-gradient(circle at 40% 30%, #4b5056, #26292d); font-weight: 600 }
+  #push:active, #push.down { background: var(--ring) }
+  h2 { font-size: 13px; font-weight: 600; margin: 0 0 8px; color: #b3b6b8 }
+  p { margin: 8px 0 0; color: #b3b6b8; font-size: 13px }
+</style>
+<main>
+  <div id="state" role="status">Looking for iDrive…</div>
+  <div class="car row"><button data-key="button 5">MEDIA</button><button data-key="button 1">MENU</button><button data-key="button 6">NAV</button><button data-key="button 7">COM</button></div>
+  <div class="knob" id="knob">
+    <button class="tilt" style="left:97px;top:10px" data-key="up" aria-label="tilt up">▲</button>
+    <button class="tilt" style="left:97px;bottom:10px" data-key="down" aria-label="tilt down">▼</button>
+    <button class="tilt" style="left:5px;top:104px" data-key="left" aria-label="tilt left">◀</button>
+    <button class="tilt" style="right:5px;top:104px" data-key="right" aria-label="tilt right">▶</button>
+    <button id="push" data-key="push">PUSH</button>
+  </div>
+  <div class="row"><button data-turn="-1">↺ turn left</button><button data-turn="1">turn right ↻</button></div>
+  <div class="car row"><button data-key="button 2">BACK</button><button data-key="button 3">OPTION</button></div>
+  <section><h2>Phone</h2>
+    <div class="row"><button data-phone="ring">Call me</button><button data-phone="answer">Answer</button><button data-phone="hangup">Hang up</button></div>
+    <div class="row" style="margin-top:8px"><button data-phone="leave">Bluetooth off</button><button data-phone="connect">Bluetooth on</button></div>
+    <p id="nophone" hidden>There is no pretend phone in this run. Start it with "iDrive with pretend phone.cmd".</p></section>
+  <section><h2>Gear</h2>
+    <div class="row"><button data-car="gear P speed 0">P</button><button data-car="gear R speed 0">R</button><button data-car="gear N speed 0">N</button><button data-car="gear D speed 50">D, 50 km/h</button></div></section>
+  <p>Hold a button for a long press. The mouse wheel over the round controller turns it.</p>
+</main>
+<script>
+  // one after the other, so a release never overtakes its press
+  let queue = Promise.resolve();
+  const send = (to, words) => queue = queue.then(() => fetch('/' + to, {method: 'POST', headers: {'X-Panel': '1'}, body: words})).then(r => { if (!r.ok) show(null); }, () => show(null));
+  const state = document.getElementById('state');
+  function show(s) {
+    const call = {ringing: 'it rings', dialing: 'calling out', active: 'call is on'};
+    state.innerHTML = !s ? 'No answer. Is iDrive running?' : !s.idrive ? 'iDrive is not running' : '<b>iDrive is running</b>' + (s.phone ? ', ' + (call[s.call] || 'no call') : '');
+    document.getElementById('nophone').hidden = !s || !s.idrive || s.phone;
+    document.querySelectorAll('[data-phone]').forEach(b => b.disabled = !!s && !s.phone);
+  }
+  for (const b of document.querySelectorAll('[data-key]')) {
+    const down = () => { if (!b.classList.contains('down')) { b.classList.add('down'); send('keys', 'hold ' + b.dataset.key); } };
+    const up = () => { if (b.classList.contains('down')) { b.classList.remove('down'); send('keys', 'let ' + b.dataset.key); } };
+    b.onpointerdown = e => { if (e.button === 0) { b.setPointerCapture(e.pointerId); down(); } };
+    b.onpointerup = b.onpointercancel = b.onlostpointercapture = b.onblur = up;
+    b.onkeydown = e => { if ((e.key === 'Enter' || e.key === ' ') && !e.repeat) { e.preventDefault(); down(); } };
+    b.onkeyup = up;
+  }
+  for (const b of document.querySelectorAll('[data-turn]')) b.onclick = () => send('keys', 'turn ' + b.dataset.turn);
+  for (const b of document.querySelectorAll('[data-phone]')) b.onclick = () => send('phone-keys', b.dataset.phone);
+  for (const b of document.querySelectorAll('[data-car]')) b.onclick = () => send('keys', b.dataset.car);
+  let rolled = 0;
+  document.getElementById('knob').addEventListener('wheel', e => { e.preventDefault(); rolled += e.deltaY; while (Math.abs(rolled) >= 60) { const way = Math.sign(rolled); rolled -= way * 60; send('keys', 'turn ' + way); } }, {passive: false});
+  document.oncontextmenu = e => e.preventDefault();
+  const look = () => fetch('/state').then(r => r.json()).then(show, () => show(null));
+  look(); setInterval(look, 1000);
+</script>
+</html>

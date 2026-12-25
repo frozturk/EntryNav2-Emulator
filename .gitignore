@@ -1,6 +1,7 @@
 # Copied from the car: BMW's software, and possibly the VIN. Never publish
 /car-*/
 /bmw-files/
+/recordings/
 /listing.json
 /copy-progress.txt
 rootfs*

@@ -9,6 +9,7 @@ cp -u /opt/armtools/usr/bin/qemu-arm-static "$R/qemu-arm"
 cp "$S" "$R/evo-script"
 mkdir -p /home/cpbuild/evo-shots
 exec 9> "$R.lock"; flock -n 9 || { echo "the emulator is already running"; exit 1; }
+rm -f /home/cpbuild/evo-shots/call # a pretend call of an earlier run
 # Bluetooth, if an adapter is lent to WSL (EVO_BT=0: none): a pretend serial port for BMW's Bluetooth program. Adapters exist
 # only outside the emulator's own network, so this part stays outside; it ends with the emulator
 # EVO_BT=fake: a pretend phone instead of an adapter, see standins/bluetooth/fake-phone.py

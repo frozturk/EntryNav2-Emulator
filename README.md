@@ -60,6 +60,8 @@ The files end up in `car-<date>/rootfs.tar.gz`. Extract it in Linux to `/home/cp
 
 A key stays down as long as you hold it, and a held arrow key keeps turning.
 
+**Or click: double-click `Buttons.cmd`** while iDrive runs. It opens a small window with the car's buttons, the round controller, the gears and the pretend phone (see below). Only this PC can reach it.
+
 Only apps in iDrive's menu hear about gear, speed and calls, not iDrive's own pages. Not there: clock, other vehicle data, navigation maps. iDrive itself makes no sound: in the car the amplifier makes the gongs.
 
 ## A real phone over Bluetooth
@@ -77,10 +79,10 @@ Private data stays on the PC, outside this folder: paired phones with their keys
 
 For testing calls without a phone or a Bluetooth adapter. BMW's Bluetooth programs talk to a pretend chip with a pretend phone near it, "Test iPhone". Install its library once, as root in WSL: `apt-get install python3-venv; python3 -m venv /home/cpbuild/bumble; /home/cpbuild/bumble/bin/pip install bumble==0.0.236`.
 
-Start with `EVO_BT=fake` (`EVO_BT=fake EVO_WINDOW=1 EVO_SECONDS=600 bash standins/run.sh`), then tell the phone what to do with `python3 standins/bluetooth/fake-phone.py WORD`:
+Double-click `iDrive with pretend phone.cmd` (or start `standins/run.sh` with `EVO_BT=fake`). `Buttons.cmd` has buttons for calls; scripts use `python3 standins/bluetooth/fake-phone.py WORD`:
 
 - `pair` once, while iDrive shows "Connect new telephone"; press Enter on OK. Close the emulator normally afterwards. From then on it connects by itself
-- `ring`, `answer`, `dial`, `hangup`, `leave` (disconnect), `connect`
+- `ring`, `answer`, `dial`, `hangup`, `leave` (disconnect and stay away), `connect`
 
 Ringing, accepting with the controller, the call screen, hanging up and calling out work, with BMW's ringtone on the PC's speakers. Not there: voices, contacts, music. Its pairing is in `/home/cpbuild/evo-fake-phone`; the lists of real phones are not touched. Log: `/home/cpbuild/evo-shots/fake-phone.log`.
 
@@ -112,6 +114,7 @@ In `tools`, run as root in WSL unless noted: `wsl -d EntryNav2-Build -u root --c
 | `start-bluetooth-only.sh` | start only BMW's Bluetooth, without iDrive |
 | `hmi-code.py` (on Windows) | find functions in iDrive, read their code, see who calls them |
 | `functions.sh`, `text-users.py` | the same for BMW's libraries, and for programs without function names |
+| `record_car.py` (on Windows), `read-coding.c`, `listen.c`, `questions.sh`, `questions.py`, `values.c` | get from a real car what the emulator still makes up: its coding, BMW's call processing, and a recording of what the car tells iDrive. The recorder also asks the car for about 160 values, but only ones that BMW's own code reads the same way. Tried with the emulator only, not in a car yet. What it gets is private |
 | `test-copy-setup.sh`, `test-copy.py` | test `copy_from_car.py` against a small pretend car |
 
 What we found out about BMW's messages is in [NOTES.md](NOTES.md).
@@ -126,9 +129,9 @@ Real BMW programs: `HmiMain3D`, `vmostd`, `sd-daemon`, `PersistencyManager`, D-B
 
 | Stand-in | Replaces |
 |---|---|
-| `car.py` | `ipcvmost`, the link to the rest of the car: who is in the network, "power is on" (`D1.02`), the controller (`E5.03`, functions `C46` turn/push/tilt, `C47` buttons), the amplifier ("nothing is broken", `22.02`), and for Bluetooth music the connection master (`03.00`) and stream manager (`F3.08`); at the end it says "switching off" (`F1`, message 1). Everything else iDrive asks for gets no answer |
+| `car.py` | `ipcvmost`, the link to the rest of the car: who is in the network, "power is on" (`D1.02`), the controller (`E5.03`, functions `C46` turn/push/tilt, `C47` buttons), the amplifier ("nothing is broken", `22.02`), and for Bluetooth music the connection master (`03.00`) and stream manager (`F3.08`). An add-on's own sound sources: `EVO_SOURCES="315=24.70.1 317=50.04.1+"` (connection = block.instance.source, `+`: pauses what plays); at the end it says "switching off" (`F1`, message 1). Everything else iDrive asks for gets no answer |
 | `ilm.c`, `show-all.c`, `window-control.c` | BMW's window manager and its `LayerManagerControl`; `show-all.c` also reads the keyboard |
-| `make-coding.py`, `settings.c` | the car's coding and stored settings: BMW's `Rueko` defaults plus F20, 1440x540, English and the iDrive 6 design (`HMI_ID_VERSION_id6_light`; `id5_plus_plus` is the older design with six small tiles). Not a real car's coding. Says that Apple's chip is there but iAP isn't used, or BMW's player refuses iPhones |
+| `make-coding.py`, `settings.c` | the car's coding and stored settings: BMW's `Rueko` defaults plus F20, 1440x540, English, no rear-seat screens and the iDrive 6 design (`HMI_ID_VERSION_id6_light`; `id5_plus_plus` is the older design with six small tiles). Not a real car's coding. Says that Apple's chip is there but iAP isn't used, or BMW's player refuses iPhones |
 | `make-shaders.py`, `shaders.c` | shaders compiled for the car's graphics chip (PowerVR SGX), translated instruction by instruction to GLSL. 1,703 of 1,728 work; the other 25 draw nothing (mostly parking sensors, energy flow, other models). `run.sh` prints them. The instruction patterns come from [Vita3K](https://github.com/Vita3K/Vita3K) |
 | `capture.c` | nothing: it counts frames and records one frame step by step into `/mock/frame` when `/mock/capture` exists, for finding wrong shaders |
 | `vehicle.c` | the car's values for apps in the menu (`driving.gear`, `driving.speedActual`, `communication.callStatus0` and `1`, `sensors.PDCStatus`): passes on what `car.py` writes, through BMW's own function. The gears (1 N, 2 R, 3 P, 5 D), the speed and park assist (1 on, 2 off) look as in a real car; the form of the calls is assumed |
@@ -137,6 +140,7 @@ Real BMW programs: `HmiMain3D`, `vmostd`, `sd-daemon`, `PersistencyManager`, D-B
 | `pc-sound.py` | the car's speakers: plays what the programs send on the PC |
 | `bluetooth/bridge.c` | the serial port of the car's Bluetooth chip (`/dev/ttyBT`): passes everything to the PC's adapter and answers the car chip's own commands itself |
 | `bluetooth/asound.conf`, `to-speakers.c` | the car's sound outputs for BMW's own programs; everything goes to `pc-sound.py` |
+| `panel.py`, `panel.html` | nothing: the window with buttons, passes clicks to `car.py` and `fake-phone.py` |
 | `bluetooth/fake-phone.py` | the Bluetooth chip and a phone, for `EVO_BT=fake`; made with [Bumble](https://github.com/google/bumble) |
 | `bluetooth/sound-limit.c` | the size of the sound buffer that the car's sound card would choose; without it BMW's phone program ends at the first ringtone |
 | `bluetooth/lend.ps1` | nothing: it lends the PC's adapter to WSL and takes it back |

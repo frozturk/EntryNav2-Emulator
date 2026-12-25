@@ -1,0 +1,108 @@
+/* listen FILE SECONDS MEGABYTES QUESTIONS: write down what the rest of the car tells iDrive. Runs in the car, see record_car.py; and
+   in the emulator. It joins the blocks that BMW's programs listen to already: for vmostd that is one more reader, and nothing goes
+   out to the car. But vmostd passes a function on only to programs that have asked for it (NOTES.md). So it asks "what is the value
+   now?" (Get), once for each function in QUESTIONS, a few per second. These are values that iDrive itself wants to hear about, and
+   that BMW's code reads with Get too (questions.sh): to an action the same number would mean "abort". It sends nothing else, offers no block, and leaves out blocks that nobody reads and those of BMW's own programs.
+   A line is: time -> block.instance.function.operation data, as in the emulator's car.log. Of blocks that BMW's own programs here
+   offer, and of phone, contacts and messages, only the length is kept: they hold names, numbers and texts. */
+#include <dlfcn.h>
+#include <poll.h>
+#include <signal.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+
+typedef struct { uint16_t address; uint8_t block, instance; uint16_t function; uint32_t operation; uint16_t length; const uint8_t *data; uint32_t channel; } Message;
+typedef struct { uint8_t block, instance; uint16_t unused; int32_t program; } Entry;
+enum { GET = 1, MOST_ENTRIES = 1024 }; /* what BMW's vmostctl leaves room for */
+
+static int (*join)(uint8_t, uint8_t), (*leave)(uint8_t, uint8_t), (*readers)(Entry *, unsigned *), (*offers)(Entry *, unsigned *), (*send_message)(Message *);
+static uint8_t joined[256][256], offered[256][256];
+static volatile sig_atomic_t stop;
+static FILE *out;
+static long left;
+static struct { unsigned b, k, f; } question[2048];
+static unsigned waiting;
+
+static double now(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec + t.tv_nsec / 1e9; }
+static void on_signal(int number) { (void)number; stop = 1; }
+
+static void received(void *message, void *unused) {
+  const Message *m = message;
+  (void)unused;
+  if (!m || stop || m->operation > 15 || m->length > 4096 || (m->length && !m->data)) return;
+  left -= fprintf(out, "%.3f -> %02x.%02x.%03x.%x", now(), m->block, m->instance, m->function, m->operation);
+  if (offered[m->block][m->instance] || m->block == 0x50 || m->block == 0x51 || m->block == 0x54) left -= fprintf(out, " (%u bytes)", m->length);
+  else for (unsigned i = 0; i < m->length; i++) left -= fprintf(out, " %02x", m->data[i]);
+  left -= fprintf(out, "\n");
+  if (left < 0) stop = 1;
+}
+
+static int look(void) { /* what is offered and read by now; join what is new */
+  static Entry list[MOST_ENTRIES];
+  unsigned n = 0;
+  if (offers(list, &n) || n > MOST_ENTRIES) return -1;
+  for (unsigned i = 0; i < n; i++) {
+    uint8_t *known = &offered[list[i].block][list[i].instance];
+    if (!*known) fprintf(out, "%.3f offered %02x.%02x\n", now(), list[i].block, list[i].instance);
+    *known = 1;
+  }
+  n = 0;
+  if (readers(list, &n) || n > MOST_ENTRIES) return -1;
+  for (unsigned i = 0; i < n; i++) {
+    uint8_t b = list[i].block, k = list[i].instance;
+    if (joined[b][k] || b == 0xff || k == 0xff) continue; /* ff.ff would be "everything", and that would go out to the car */
+    joined[b][k] = join(b, k) == 0;
+    fprintf(out, "%.3f %s %02x.%02x\n", now(), joined[b][k] ? "joined" : "could not join", b, k);
+  }
+  return 0;
+}
+
+static void ask(void) { /* the next one that may be asked; the others wait until somebody reads their block */
+  for (unsigned i = 0; i < waiting; i++) {
+    unsigned b = question[i].b, k = question[i].k, f = question[i].f;
+    if (!joined[b][k] || offered[b][k]) continue;
+    question[i] = question[--waiting];
+    Message m = {.address = 0xffff, .block = b, .instance = k, .function = f, .operation = GET};
+    int bad = send_message(&m);
+    fprintf(out, "%.3f asked %02x.%02x.%03x%s\n", now(), b, k, f, bad ? ": refused" : "");
+    return;
+  }
+}
+
+int main(int argc, char **argv) {
+  FILE *questions = argc == 5 ? fopen(argv[4], "r") : NULL;
+  if (!questions) return fprintf(stderr, "listen FILE SECONDS MEGABYTES QUESTIONS\n"), 2;
+  for (unsigned b, k, f; waiting < sizeof question / sizeof *question && fscanf(questions, "%x.%x.%x", &b, &k, &f) == 3;)
+    if (b < 0xff && k < 0xff && f > 1 && f < 0x1000) { question[waiting].b = b; question[waiting].k = k; question[waiting++].f = f; }
+  void *lib = dlopen("libvmostclient.so.1", RTLD_NOW);
+  if (!lib) lib = dlopen("/usr/local/lib/libvmostclient.so.1", RTLD_NOW);
+  if (!lib) return fprintf(stderr, "%s\n", dlerror()), 1;
+  int (*start)(void (*)(void *, void *), void *, int), (*descriptor)(int *), (*process)(void), (*end)(void);
+  void *names[][2] = {{&start, "vmostConnect"}, {&descriptor, "vmostFileDescriptorGet"}, {&process, "vmostProcessMessages"}, {&end, "vmostDisconnect"},
+    {&join, "vmostFblockShadowRegister"}, {&leave, "vmostFblockShadowDeregister"}, {&readers, "vmostGetRegisteredFblockShadows"}, {&offers, "vmostGetRegisteredFblocks"}, {&send_message, "vmostMostMsgSend"}};
+  for (unsigned i = 0; i < sizeof names / sizeof *names; i++) {
+    void *f = dlsym(lib, names[i][1]);
+    if (!f) return fprintf(stderr, "no %s\n", (char *)names[i][1]), 1;
+    memcpy(names[i][0], &f, sizeof f);
+  }
+  if (!(out = fopen(argv[1], "wx"))) return perror(argv[1]), 1;
+  left = atol(argv[3]) << 20;
+  signal(SIGTERM, on_signal); signal(SIGINT, on_signal); signal(SIGHUP, SIG_IGN);
+  int fd = -1, bad = 0;
+  if (start(received, NULL, 0) || descriptor(&fd) || fd < 0) return fprintf(stderr, "no connection to vmostd\n"), 1;
+  fprintf(out, "%.3f started at %ld\n", now(), (long)time(NULL));
+  double until = now() + atol(argv[2]), next = 0, next_question = now() + 3;
+  while (!stop && !bad && now() < until) {
+    if (now() >= next) { bad = look(); fflush(out); next = now() + 2; }
+    if (!bad && now() >= next_question) { ask(); next_question = now() + 0.1; }
+    struct pollfd p = {fd, POLLIN, 0};
+    if (poll(&p, 1, 100) > 0) bad = bad || !(p.revents & POLLIN) || process();
+  }
+  if (!bad) for (int i = 0; i < 65536; i++) if (joined[i >> 8][i & 255]) leave(i >> 8, i & 255);
+  end();
+  fprintf(out, "%.3f ended%s\n", now(), bad ? ": vmostd is gone" : left < 0 ? ": the file is full" : "");
+  return fclose(out) || bad;
+}

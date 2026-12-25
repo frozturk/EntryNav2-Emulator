@@ -2,6 +2,8 @@
 that is near it. Needs Bumble (Google's Bluetooth library) in /home/cpbuild/bumble, see get-tools.sh.
   fake-phone.py run FILE_FOR_PORT_NAME LOG     (evo-run.sh does this for EVO_BT=fake)
   fake-phone.py pair | connect | ring | answer | dial | hangup | leave      tell the running phone what to do
+Calls also work without the Bluetooth connection (after leave): then only an add-on with a pretend CarPlay iPhone sees them,
+in the file CALL: none, ringing, dialing or active.
 Name, number and keys are made up."""
 import asyncio
 import logging
@@ -12,7 +14,7 @@ import struct
 import sys
 import tty
 
-KEYS, CAR_KEYS = '/home/cpbuild/evo-shots/phone-keys', '/home/cpbuild/evo-shots/keys'
+KEYS, CAR_KEYS, CALL = '/home/cpbuild/evo-shots/phone-keys', '/home/cpbuild/evo-shots/keys', '/home/cpbuild/evo-shots/call'
 HOME = '/home/cpbuild/evo-fake-phone'  # its own pairing, apart from real phones
 if sys.argv[1] != 'run':
     socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM).sendto(' '.join(sys.argv[1:]).encode(), KEYS)
@@ -63,6 +65,18 @@ class Chip(Controller):
         extra = b'' if command.op_code >> 10 == 0x3f else ANSWERS.get(command.op_code, lambda p: b'')(bytes(command)[4:])
         log.info('%s %04x answered here', self.name, command.op_code)
         self.raw(0x0e, struct.pack('<BHB', 1, command.op_code, 0) + extra)
+
+    # A phone that has left doesn't answer; a real chip gives up after 5 seconds.
+    def on_hci_create_connection_command(self, command):
+        far = self.link.find_classic_controller(command.bd_addr)
+        if far is not None and not getattr(far, 'away', False):
+            return super().on_hci_create_connection_command(command)
+        self._send_hci_command_status(hci.HCI_COMMAND_STATUS_PENDING, command.op_code)
+        asyncio.get_running_loop().call_later(5, self.no_answer, command.bd_addr)
+
+    def no_answer(self, address):
+        if address not in self.classic_connections:  # it can have come back and connected by itself
+            self.raw(3, struct.pack('<BH6sBB', 4, 0, bytes(address), 1, 0))
 
     def other(self, connection):
         return next(c for c in self.link.controllers if c.public_address == connection.peer_address)
@@ -176,7 +190,9 @@ class Phone:
             supported_ag_indicators=[], supported_hf_indicators=[],
             supported_ag_call_hold_operations=[hfp.CallHoldOperation.RELEASE_ALL_HELD_CALLS, hfp.CallHoldOperation.HOLD_ALL_ACTIVE_CALLS],
             supported_audio_codecs=[hfp.AudioCodec.CVSD])
-        self.calls = self.ringing = None
+        self.calls = self.ringing = self.dialing = None
+        self.info, self.values, self.following = None, {}, False  # the call and its indicators, also while there is no connection
+        self.set_state('none')
 
     async def start(self):
         await self.device.power_on()
@@ -192,9 +208,8 @@ class Phone:
 
     def gone(self, reason):
         log.info('disconnected (%02x)', reason)
-        self.stop_ringing()
+        self.calls, self.following = None, False
         self.tell_car('off')
-        self.calls = None
 
     def car_opens_calls(self, channel):
         self.settings.supported_ag_indicators = [
@@ -202,11 +217,25 @@ class Phone:
             hfp.AgIndicatorState.signal(), hfp.AgIndicatorState.roam(), hfp.AgIndicatorState.battchg()]
         self.calls = c = Calls(channel, self.settings)
         for state in c.ag_indicators:
-            state.current_status = {I.SERVICE: 1, I.SIGNAL: 4, I.BATTERY_CHARGE: 5}.get(state.indicator, 0)
-        c.on('slc_complete', lambda: log.info('the car follows calls now'))
+            state.current_status = {I.SERVICE: 1, I.SIGNAL: 4, I.BATTERY_CHARGE: 5, **self.values}.get(state.indicator, 0)
+        if self.info:  # a call that began without the car
+            c.calls = [self.info]
+            self.tell_car('on')
+        c.on('slc_complete', self.followed)
         c.on('answer', self.answer)
         c.on('hang_up', self.hangup)
         c.on('dial', self.dial)
+
+    def followed(self):
+        log.info('the car follows calls now')
+        self.following = True
+
+    def set_state(self, state):
+        self.state = state
+        with open(CALL + '.new', 'w') as f:
+            print(state, file=f)
+        os.replace(CALL + '.new', CALL)
+        log.info('call: %s', state)
 
     def tell_car(self, value):
         """The car's own "a call is on" for apps in iDrive's menu. In the car the telephone sets it; here car.py does."""
@@ -217,20 +246,31 @@ class Phone:
 
     # one call at a time
     def call(self, outgoing, status, number=NUMBER):
-        self.tell_car('on')
-        self.calls.calls = [hfp.CallInfo(1, hfp.CallInfoDirection(0 if outgoing else 1), status, hfp.CallInfoMode.VOICE, hfp.CallInfoMultiParty.NOT_IN_CONFERENCE, number, 145)]
+        self.info = hfp.CallInfo(1, hfp.CallInfoDirection(0 if outgoing else 1), status, hfp.CallInfoMode.VOICE, hfp.CallInfoMultiParty.NOT_IN_CONFERENCE, number, 145)
+        if self.calls:
+            self.tell_car('on')
+            self.calls.calls = [self.info]
+
+    def indicate(self, *values):
+        self.values.update(values)
+        for indicator, value in values if self.calls else ():
+            if next(s for s in self.calls.ag_indicators if s.indicator == indicator).current_status != value:
+                self.calls.update_ag_indicator(indicator, value)
 
     def ring(self):
+        if self.state != 'none':
+            return
+        self.set_state('ringing')
         self.call(False, hfp.CallInfoStatus.INCOMING)
-        self.calls.update_ag_indicator(I.CALL_SETUP, 1)
+        self.indicate((I.CALL_SETUP, 1))
 
         async def every_3_s():
             while True:
-                self.calls.send_ring()
-                self.calls.caller()
+                if self.calls and self.following:
+                    self.calls.send_ring()
+                    self.calls.caller()
                 await asyncio.sleep(3)
         self.ringing = asyncio.create_task(every_3_s())
-        log.info('ringing')
 
     def stop_ringing(self):
         if self.ringing:
@@ -239,36 +279,43 @@ class Phone:
 
     def answer(self):
         self.stop_ringing()
-        if not self.calls.calls:
+        if self.state not in ('ringing', 'dialing'):
             return
-        self.calls.calls[0].status = hfp.CallInfoStatus.ACTIVE
-        self.calls.update_ag_indicator(I.CALL, 1)
-        self.calls.update_ag_indicator(I.CALL_SETUP, 0)
-        log.info('call active')
+        if self.dialing:
+            self.dialing.cancel()
+        self.set_state('active')
+        self.info.status = hfp.CallInfoStatus.ACTIVE
+        self.indicate((I.CALL, 1), (I.CALL_SETUP, 0))
 
     def dial(self, number=NUMBER):
         async def the_other_side():
-            self.call(True, hfp.CallInfoStatus.DIALING, number.rstrip(';'))
-            self.calls.update_ag_indicator(I.CALL_SETUP, 2)
+            self.indicate((I.CALL_SETUP, 2))
             await asyncio.sleep(1)
-            if self.calls.calls:
-                self.calls.calls[0].status = hfp.CallInfoStatus.ALERTING
-                self.calls.update_ag_indicator(I.CALL_SETUP, 3)
+            self.info.status = hfp.CallInfoStatus.ALERTING
+            self.indicate((I.CALL_SETUP, 3))
             await asyncio.sleep(3)
             self.answer()
-        log.info('dialing')
+        if self.state != 'none':
+            return
+        self.set_state('dialing')
+        self.call(True, hfp.CallInfoStatus.DIALING, number.rstrip(';'))
         self.dialing = asyncio.create_task(the_other_side())
 
     def hangup(self):
         self.stop_ringing()
-        self.tell_car('off')
-        self.calls.calls = []
-        for i in (I.CALL, I.CALL_SETUP):
-            if next(s for s in self.calls.ag_indicators if s.indicator == i).current_status:
-                self.calls.update_ag_indicator(i, 0)
-        log.info('no call')
+        if self.dialing:
+            self.dialing.cancel()
+        self.set_state('none')
+        self.info = None
+        if self.calls:
+            self.tell_car('off')
+            self.calls.calls = []
+        self.indicate((I.CALL, 0), (I.CALL_SETUP, 0))
 
     async def connect(self):
+        self.chip.away = False
+        if self.device.connections:
+            return
         connection = await self.device.connect(CAR, transport=PhysicalTransport.BR_EDR)
         try:
             await connection.authenticate()
@@ -283,6 +330,7 @@ class Phone:
     pair = connect
 
     async def leave(self):
+        self.chip.away = True
         for connection in list(self.device.connections.values()):
             await connection.disconnect()
 

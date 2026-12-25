@@ -17,6 +17,15 @@ An address is block.instance.function, for example `E5.03.C47`. The kinds of mes
 
 The answer to a program inside the head unit must come from the car's address `0x101`, or it doesn't arrive.
 
+### Who gets a message
+
+Read from the code of `vmostd` and checked in the emulator:
+
+- A program that joins a block ("shadow") hears about it. If another program here listens to that block already, nothing goes out to the car. The first one to join, and the last one to leave, are announced to the car.
+- `vmostd.conf` has `EnableFunctionBasedFiltering`: a program gets news of a function only after it has sent a message for that function itself, such as a get. It isn't exact: block + function decide on one of 256 slots, and an open slot lets everything through that falls into it. Block `05` has slots of its own. Blocks `01`, `F0` to `FF` and the network master `02.00` are not filtered.
+- Operation 1 means "get" for a value, but "abort" for an action, and iDrive subscribes to both. BMW's `libhmil6services.so` tells them apart: a value's class has `get()`, an action's `startResult()` or `startResultAck()`. `tools/questions.sh` uses that.
+- Joining `FF.FF` means every block. That request goes out to the car; what the car does with it isn't known.
+
 ## How Bluetooth music gets to the speakers
 
 1. iDrive asks `03.00`, function `053`, for connection `00c7` (kind 6, with a handle).

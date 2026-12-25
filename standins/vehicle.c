@@ -7,6 +7,7 @@
 #include <fcntl.h>
 #include <stdio.h>
 #include <string.h>
+#include <time.h>
 #include <unistd.h>
 #define ADD _ZN3bmw9PluginApp33cdsAddPropertyChangedEventHandlerERNS_11BasicStringIcEEjRKNS_8DelegateIbRKNS1_ItEEvvvEE
 #define REMOVE _ZN3bmw9PluginApp36cdsRemovePropertyChangedEventHandlerERNS_11BasicStringIcEE
@@ -14,7 +15,7 @@
 enum { WANTED = 256, APPS = 64, EVERY_MS = 100 };
 struct text { char *data; };
 static struct { void *app; char name[64], last[96]; } wanted[WANTED];
-static struct task { void **table; void *app; void *functions[5]; } tasks[APPS]; /* BMW's Runnable: a table of functions, the third is run() */
+static struct task { void **table; void *app; void *functions[5]; double ended; } tasks[APPS]; /* BMW's Runnable: a table of functions, the third is run() */
 static void *next(const char *name) { void *f = dlsym(RTLD_NEXT, name); if (!f) f = dlsym(RTLD_DEFAULT, name); if (!f) fprintf(stderr, "vehicle: no %s\n", name); return f; }
 #define NEXT(f, type, name) static __typeof__(type) f; if (!f) f = (type)next(name)
 
@@ -28,8 +29,9 @@ static void tell(void *app, const char *name, const char *value) {
   fprintf(stderr, "vehicle: %s %s\n", name, value); }
 
 static void again(struct task *t) { NEXT(post, void (*)(void *, void *, unsigned), "_ZN3bmw9PluginApp4postEPNS_8RunnableEj"); if (post) post(t->app, t, EVERY_MS); }
+static double now(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec + t.tv_nsec / 1e9; }
 static void look(struct task *t) { /* on iDrive's own thread, like the real ones */
-  void *app = t->app; if (!app) return;
+  void *app = t->app; if (!app) { t->ended = now(); return; }
   char all[1024], *rest; int f = open("/var/run/vehicle", O_RDONLY | O_CLOEXEC); ssize_t n = f < 0 ? 0 : read(f, all, sizeof all - 1); if (f >= 0) close(f);
   all[n > 0 ? n : 0] = 0;
   for (char *line = strtok_r(all, "\n", &rest); line; line = strtok_r(NULL, "\n", &rest)) {
@@ -40,10 +42,10 @@ static void look(struct task *t) { /* on iDrive's own thread, like the real ones
   if (t->app) again(t); }
 static void nothing(struct task *t) { (void)t; }
 static void start(void *app) { struct task *t = NULL;
-  for (int i = 0; i < APPS; i++) { if (tasks[i].app == app) return; if (!t && !tasks[i].table) t = &tasks[i]; }
+  for (int i = 0; i < APPS; i++) { if (tasks[i].app == app) return; if (!t && (!tasks[i].table || (tasks[i].ended > 0 && now() - tasks[i].ended > 2))) t = &tasks[i]; } /* iDrive may still touch one that has just ended */
   void **bmw = dlsym(RTLD_DEFAULT, "_ZTVN3bmw8RunnableE"); if (!t || !bmw) { fprintf(stderr, "vehicle: cannot start\n"); return; }
   memcpy(t->functions, bmw, sizeof t->functions); t->functions[2] = t->functions[3] = (void *)nothing; t->functions[4] = (void *)look; /* never freed */
-  t->table = t->functions + 2; t->app = app; again(t); }
+  t->table = t->functions + 2; t->app = app; t->ended = 0; again(t); }
 
 void ADD(void *app, struct text *name, unsigned id, const void *handler) {
   NEXT(real, void (*)(void *, struct text *, unsigned, const void *), "_ZN3bmw9PluginApp33cdsAddPropertyChangedEventHandlerERNS_11BasicStringIcEEjRKNS_8DelegateIbRKNS1_ItEEvvvEE");
