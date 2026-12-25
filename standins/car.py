@@ -74,6 +74,14 @@ def distance(value):
 
 CAR_VALUES.update({(*PARKING, SENSORS): b'\x20', (*PARKING, VIEW): bytes(2), **{(*PARKING, function): distance('off') for function in DISTANCES.values()}})
 
+CLUSTER, CLOCK = (0xe0, 0x01), 0x515  # the instrument cluster has the clock. Its message is not from a car but from iDrive's code
+
+
+def clock():
+    """This PC's time: position, valid (1) and summer time (2), hour, minute, second, day, weekday (Monday: 1), month, year"""
+    now = time.localtime(time.time())  # without the argument it can still be in the minute before
+    return struct.pack('>HBBBBBBBH', 0, 3 if now.tm_isdst else 1, now.tm_hour, now.tm_min, now.tm_sec, now.tm_mday, now.tm_wday + 1, now.tm_mon, now.tm_year)
+
 
 def follow_vehicle():
     """Put VEHICLE into the values for iDrive; returns those that have changed"""
@@ -121,7 +129,7 @@ def status(block, instance, function, data):
 
 class Car:
     def __init__(self, client):
-        self.client, self.buffer, self.blocks = client, b'', {(b, i) for b, i, _ in STATE} | {CONTROLLER, OWN, PARKING}
+        self.client, self.buffer, self.blocks = client, b'', {(b, i) for b, i, _ in STATE} | {CONTROLLER, OWN, PARKING, CLUSTER}
         self.offered = set()  # what BMW's own programs here offer, such as Bluetooth
         self.sequence, self.position = 0, 0x4000
         self.playing, self.over = None, []  # the connection that plays, and those that lie over it; only the last one is heard
@@ -351,6 +359,8 @@ class Car:
             self.answer(block, instance, function)
 
     def answer(self, *key):
+        if key == (*CLUSTER, CLOCK):
+            self.client.sendall(status(*key, clock()))
         for values in (STATE, CAR_VALUES):
             if key in values:
                 self.client.sendall(status(*key, values[key]))
@@ -372,9 +382,13 @@ keys.unlink(missing_ok=True)
 listener = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
 listener.bind(str(keys))
 poll.register(listener, selectors.EVENT_READ, ('keys', None))
-current = None
+current, minute = None, None
 while True:
-    for key, _ in poll.select():
+    events = poll.select(60 - time.time() % 60)
+    if current and minute != time.time() // 60:
+        minute = time.time() // 60
+        current.answer(*CLUSTER, CLOCK)
+    for key, _ in events:
         name, car = key.data
         if name == 'keys':
             words = listener.recv(4096).decode().split()
@@ -395,6 +409,8 @@ while True:
         if not data:
             note(name, 'closed')
             poll.unregister(key.fileobj)
+            if car and car is current:
+                current = None
         elif car:
             car.receive(data)
         else:
