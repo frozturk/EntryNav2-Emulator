@@ -5,7 +5,7 @@
 set -eu
 H=$(cd "$(dirname "$0")" && pwd); R=/home/cpbuild/evo-root; W=/home/cpbuild/evo-build; G=/home/cpbuild/arm-gfx/x
 mkdir -p "$W/wl" "$R/gl"; cd "$W"
-if [ -e built ] && [ -z "$(find "$H" -name '*.c' -newer built -o -name 'make-*.py' -newer built -o -name '*.?pp' -newer built -o -name run.sh -newer built)" ]; then
+if [ -e built ] && [ -z "$(find "$H" -name '*.c' -newer built -o -name 'make-*.py' -newer built -o -name '*.?pp' -newer built -o -name run.sh -newer built; find "$H/../recordings" -name 'coding_*' -newer built 2>/dev/null)" ]; then
   echo "stand-ins unchanged"
 else
 cp /usr/include/wayland-{client,client-core,client-protocol,util,version}.h wl/
@@ -24,7 +24,7 @@ gcc -O2 -Wall -Wextra -static -o to-speakers "$H/bluetooth/to-speakers.c"; cp to
 python3 "$H/make-shaders.py" "$R/opt/hmi/data/ro" "$R/mock/shaders"
 cp capture.so folders.so ilm.so settings.so log.so log-all.so shaders.so vehicle.so "$R/gl/"; cp -L "$G/lib/arm-linux-gnueabihf/ld-linux-armhf.so.3" "$R/gl/ld.so"
 [ -e "$R/opt/hmi/bin/HmiMain3D.evo" ] || { python3 "$H/use-new-loader.py" "$R/opt/hmi/bin/HmiMain3D" "$R/opt/hmi/bin/HmiMain3D.evo"; chmod 755 "$R/opt/hmi/bin/HmiMain3D.evo"; }
-python3 "$H/make-coding.py" "$R/opt/hmi/lib/libhmicoding.so" "$R/mock"
+python3 "$H/make-coding.py" "$R/opt/hmi/lib/libhmicoding.so" "$R/mock" "$H/../recordings"
 # BMW's programs start shell commands themselves, which needs a shell for this PC; the network check always says "up"
 [ -e "$R/bin/busybox.pc" ] || {
   cp /bin/busybox "$R/bin/busybox.pc"
