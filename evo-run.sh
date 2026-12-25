@@ -65,8 +65,9 @@ fi
 # EVO_GPU=0 draws with the processor instead, which is much slower
 DRAW=llvmpipe
 if [ "${EVO_GPU:-1}" != 0 ] && [ -e /dev/dxg ] && command -v virgl_test_server > /dev/null; then
-  export LD_LIBRARY_PATH=/usr/lib/wsl/lib; CARD=; [ -x /usr/lib/wsl/lib/nvidia-smi ] && /usr/lib/wsl/lib/nvidia-smi -L > /dev/null 2>&1 && CARD=NVIDIA
-  GALLIUM_DRIVER=d3d12 MESA_D3D12_DEFAULT_ADAPTER_NAME=$CARD virgl_test_server --use-egl-surfaceless --use-gles --socket-path "$R/tmp/.virgl_test" > /home/cpbuild/evo-shots/gpu.log 2>&1 &
+  export LD_LIBRARY_PATH=/usr/lib/wsl/lib; CARD=; GPU=/home/cpbuild/evo-build/gpu # shaders prepared for the card are kept there, see pipelines.cpp
+  [ -x /usr/lib/wsl/lib/nvidia-smi ] && /usr/lib/wsl/lib/nvidia-smi -L > /dev/null 2>&1 && CARD=NVIDIA
+  LD_LIBRARY_PATH=$GPU:$LD_LIBRARY_PATH EVO_PIPELINES=$GPU/pipelines GALLIUM_DRIVER=d3d12 MESA_D3D12_DEFAULT_ADAPTER_NAME=$CARD virgl_test_server --use-egl-surfaceless --use-gles --socket-path "$R/tmp/.virgl_test" > /home/cpbuild/evo-shots/gpu.log 2>&1 &
   for i in 1 2 3 4 5 6 7 8 9 10; do [ -S "$R/tmp/.virgl_test" ] && DRAW=virpipe && break; sleep 0.2; done; unset LD_LIBRARY_PATH
 fi
 echo "drawing with $DRAW"

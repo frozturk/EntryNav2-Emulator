@@ -21,6 +21,7 @@ gcc -O2 -Wall -Wextra -static -o to-speakers "$H/bluetooth/to-speakers.c"; cp to
 /opt/cp-tools/gcc-4.7 -std=gnu99 -O2 -fPIC -shared -Wall -Wextra -o folders.so "$H/folders.c"
 /opt/cp-tools/gcc-4.7 -std=gnu99 -O2 -fPIC -shared -Wall -Wextra -o vehicle.so "$H/vehicle.c" -ldl
 /opt/cp-tools/gcc-4.7 -std=gnu99 -O2 -fPIC -shared -Wall -Wextra -o capture.so "$H/capture.c" -Wl,--allow-shlib-undefined -ldl
+mkdir -p gpu; rm -f gpu/pipelines; g++ -std=c++17 -O2 -fPIC -shared -Wall -Wextra -I/usr/include/wsl/stubs -o gpu/libd3d12.so "$H/pipelines.cpp" -ldl -Wl,-z,defs
 python3 "$H/make-shaders.py" "$R/opt/hmi/data/ro" "$R/mock/shaders"
 cp capture.so folders.so ilm.so settings.so log.so log-all.so shaders.so vehicle.so "$R/gl/"; cp -L "$G/lib/arm-linux-gnueabihf/ld-linux-armhf.so.3" "$R/gl/ld.so"
 [ -e "$R/opt/hmi/bin/HmiMain3D.evo" ] || { python3 "$H/use-new-loader.py" "$R/opt/hmi/bin/HmiMain3D" "$R/opt/hmi/bin/HmiMain3D.evo"; chmod 755 "$R/opt/hmi/bin/HmiMain3D.evo"; }
