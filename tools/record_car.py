@@ -31,9 +31,12 @@ BUILD = ('/opt/cp-tools/gcc-4.7 -std=gnu99 -O2 -Wall -Wextra -o ../recordings/li
          '/opt/cp-tools/gcc-4.7 -std=gnu99 -O2 -Wall -Wextra -o ../recordings/read-coding read-coding.c -ldl && '
          'bash questions.sh /home/cpbuild/evo-shots/car.log ../recordings/questions.txt')
 T, SPEECH = '/tmp/car-recorder', '/opt/isp/speech'
-START = ('T=%s; [ ! -e $T ] || { echo It is there already: use status or stop; exit 3; }; mkdir -m 700 $T && tar -xf - -C $T && chmod 700 $T/listen || exit 4; '
-         'LD_LIBRARY_PATH=/usr/local/lib RUN $T/listen $T/recording.txt SECONDS 20 $T/questions.txt </dev/null >$T/messages.txt 2>&1 & '
-         'echo $! > %s/pid; sleep 5; ' % (T, T))
+# The car's systemd ends what is left of a connection, and if that takes too long BMW's reset manager restarts the whole car system
+# minutes later. So the recorder leaves the connection's group before it starts, or does not start.
+START = ('T=%s; G=/sys/fs/cgroup/systemd/tasks; [ ! -e $T ] || { echo It is there already: use status or stop; exit 3; }; mkdir -m 700 $T && tar -xf - -C $T && chmod 700 $T/listen || exit 4; '
+         "T=$T G=$G LD_LIBRARY_PATH=/usr/local/lib sh -c 'echo $$ > $T/pid; [ ! -e $G ] || echo $$ > $G || exit 5; "
+         "exec RUN $T/listen $T/recording.txt SECONDS 20 $T/questions.txt' </dev/null >$T/messages.txt 2>&1 & sleep 5; "
+         '! grep -q sshd /proc/$(cat $T/pid)/cgroup 2>/dev/null || { echo still part of the connection, ending it; kill $(cat $T/pid); sleep 2; }; ' % T)
 RUNNING = 'grep -q car-recorder/listen /proc/$(cat pid 2>/dev/null || echo none)/cmdline 2>/dev/null'  # the number alone could be another program's by now
 STATUS = ('cd %s 2>/dev/null || { echo not there; exit 0; }; cat messages.txt; if %s; then echo running; else echo ended; fi; '
           'wc -c recording.txt; grep -c asked recording.txt; tail -n 1 recording.txt | cut -c1-60; exit 0' % (T, RUNNING))
