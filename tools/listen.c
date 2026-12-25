@@ -1,8 +1,10 @@
 /* listen FILE SECONDS MEGABYTES QUESTIONS: write down what the rest of the car tells iDrive. Runs in the car, see record_car.py; and
    in the emulator. It joins the blocks that BMW's programs listen to already: for vmostd that is one more reader, and nothing goes
    out to the car. But vmostd passes a function on only to programs that have asked for it (NOTES.md). So it asks "what is the value
-   now?" (Get), once for each function in QUESTIONS, a few per second. These are values that iDrive itself wants to hear about, and
-   that BMW's code reads with Get too (questions.sh): to an action the same number would mean "abort". It sends nothing else, offers no block, and leaves out blocks that nobody reads and those of BMW's own programs.
+   now?" (Get) for each function in QUESTIONS, a few per second: once, or again and again for a line that ends in "every SECONDS".
+   These are values that BMW's code reads with Get too (questions.sh): to an action the same number would mean "abort". It sends
+   nothing else, offers no block, and leaves out blocks of BMW's own programs and those that nobody reads. Only for a line with
+   "every" it joins such a block too, and vmostd then tells the car that somebody listens: as when an app asks iDrive for the value.
    A line is: time -> block.instance.function.operation data, as in the emulator's car.log. Of blocks that BMW's own programs here
    offer, and of phone, contacts and messages, only the length is kept: they hold names, numbers and texts.
    Messages are written every 2 seconds, after a look at who offers what: so lines are not always in the order of their times. */
@@ -24,7 +26,7 @@ static uint8_t joined[256][256], offered[256][256];
 static volatile sig_atomic_t stop;
 static FILE *out;
 static long left;
-static struct { unsigned b, k, f; } question[2048];
+static struct { unsigned b, k, f, every; double next; } question[2048]; /* every: seconds, 0 for once */
 static unsigned waiting;
 static struct { double time; uint8_t block, instance, operation; uint16_t function, length; unsigned at; } held[4096]; /* until look() has seen who offers what */
 static uint8_t bytes[1 << 20];
@@ -73,17 +75,25 @@ static int look(void) { /* what is offered and read by now; join what is new */
     joined[b][k] = join(b, k) == 0;
     fprintf(out, "%.3f %s %02x.%02x\n", now(), joined[b][k] ? "joined" : "could not join", b, k);
   }
+  for (unsigned i = 0; i < waiting; i++) {
+    unsigned b = question[i].b, k = question[i].k;
+    if (!question[i].every || joined[b][k] || offered[b][k]) continue;
+    joined[b][k] = join(b, k) == 0;
+    fprintf(out, "%.3f %s %02x.%02x, which nobody read\n", now(), joined[b][k] ? "joined" : "could not join", b, k);
+  }
   return 0;
 }
 
-static void ask(void) { /* the next one that may be asked; the others wait until somebody reads their block */
+static void ask(void) { /* the next one whose turn it is; the others wait until somebody reads their block */
   for (unsigned i = 0; i < waiting; i++) {
     unsigned b = question[i].b, k = question[i].k, f = question[i].f;
-    if (!joined[b][k] || offered[b][k]) continue;
-    question[i] = question[--waiting];
+    if (!joined[b][k] || offered[b][k] || now() < question[i].next) continue;
+    int again = question[i].next > 0;
+    if (question[i].every) question[i].next = now() + question[i].every;
+    else question[i] = question[--waiting];
     Message m = {.address = 0xffff, .block = b, .instance = k, .function = f, .operation = GET};
     int bad = send_message(&m);
-    fprintf(out, "%.3f asked %02x.%02x.%03x%s\n", now(), b, k, f, bad ? ": refused" : "");
+    if (!again || bad) fprintf(out, "%.3f asked %02x.%02x.%03x%s\n", now(), b, k, f, bad ? ": refused" : "");
     return;
   }
 }
@@ -91,8 +101,12 @@ static void ask(void) { /* the next one that may be asked; the others wait until
 int main(int argc, char **argv) {
   FILE *questions = argc == 5 ? fopen(argv[4], "r") : NULL;
   if (!questions) return fprintf(stderr, "listen FILE SECONDS MEGABYTES QUESTIONS\n"), 2;
-  for (unsigned b, k, f; waiting < sizeof question / sizeof *question && fscanf(questions, "%x.%x.%x", &b, &k, &f) == 3;)
-    if (b < 0xff && k < 0xff && f > 1 && f < 0x1000) { question[waiting].b = b; question[waiting].k = k; question[waiting++].f = f; }
+  char line[80];
+  while (waiting < sizeof question / sizeof *question && fgets(line, sizeof line, questions)) {
+    unsigned b, k, f, every = 0;
+    if (sscanf(line, "%x.%x.%x every %u", &b, &k, &f, &every) < 3 || b >= 0xff || k >= 0xff || f <= 1 || f >= 0x1000) continue;
+    question[waiting].b = b; question[waiting].k = k; question[waiting].f = f; question[waiting++].every = every;
+  }
   void *lib = dlopen("libvmostclient.so.1", RTLD_NOW);
   if (!lib) lib = dlopen("/usr/local/lib/libvmostclient.so.1", RTLD_NOW);
   if (!lib) return fprintf(stderr, "%s\n", dlerror()), 1;
