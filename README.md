@@ -114,7 +114,7 @@ In `tools`, run as root in WSL unless noted: `wsl -d EntryNav2-Build -u root --c
 | `start-bluetooth-only.sh` | start only BMW's Bluetooth, without iDrive |
 | `hmi-code.py` (on Windows) | find functions in iDrive, read their code, see who calls them |
 | `functions.sh`, `text-users.py` | the same for BMW's libraries, and for programs without function names |
-| `record_car.py` (on Windows), `read-coding.c`, `listen.c`, `questions.sh`, `questions.py`, `values.c` | get from a real car what the emulator still makes up: its coding, BMW's call processing, and a recording of what the car tells iDrive. The recorder also asks the car for about 160 values, but only ones that BMW's own code reads the same way. Tried with the emulator only, not in a car yet. What it gets is private |
+| `record_car.py` (on Windows), `read-coding.c`, `listen.c`, `questions.sh`, `questions.py`, `values.c` | get from a real car what the emulator still makes up: its coding, BMW's call processing, and a recording of what the car tells iDrive. The recorder also asks the car for a little under 200 values, but only ones that BMW's own code reads the same way. Reading the coding and copying the call processing worked in a real car; the recording was tried with the emulator only. What it gets is private |
 | `test-copy-setup.sh`, `test-copy.py` | test `copy_from_car.py` against a small pretend car |
 
 What we found out about BMW's messages is in [NOTES.md](NOTES.md).

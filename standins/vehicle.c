@@ -31,7 +31,7 @@ static void tell(void *app, const char *name, const char *value) {
 static void again(struct task *t) { NEXT(post, void (*)(void *, void *, unsigned), "_ZN3bmw9PluginApp4postEPNS_8RunnableEj"); if (post) post(t->app, t, EVERY_MS); }
 static double now(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec + t.tv_nsec / 1e9; }
 static void look(struct task *t) { /* on iDrive's own thread, like the real ones */
-  void *app = t->app; if (!app) { t->ended = now(); return; }
+  void *app = t->app; if (!app) return;
   char all[1024], *rest; int f = open("/var/run/vehicle", O_RDONLY | O_CLOEXEC); ssize_t n = f < 0 ? 0 : read(f, all, sizeof all - 1); if (f >= 0) close(f);
   all[n > 0 ? n : 0] = 0;
   for (char *line = strtok_r(all, "\n", &rest); line; line = strtok_r(NULL, "\n", &rest)) {
@@ -60,5 +60,5 @@ void REMOVE(void *app, struct text *name) {
   if (real) real(app, name); }
 void FINALIZE(void *app) { NEXT(real, void (*)(void *), "_ZN3bmw9PluginApp10onFinalizeEv");
   for (int i = 0; i < WANTED; i++) if (wanted[i].app == app) wanted[i].app = NULL;
-  for (int i = 0; i < APPS; i++) if (tasks[i].app == app) tasks[i].app = NULL;
+  for (int i = 0; i < APPS; i++) if (tasks[i].app == app) { tasks[i].app = NULL; tasks[i].ended = now(); }
   if (real) real(app); }

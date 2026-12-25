@@ -67,8 +67,13 @@
   for (const b of document.querySelectorAll('[data-turn]')) b.onclick = () => send('keys', 'turn ' + b.dataset.turn);
   for (const b of document.querySelectorAll('[data-phone]')) b.onclick = () => send('phone-keys', b.dataset.phone);
   for (const b of document.querySelectorAll('[data-car]')) b.onclick = () => send('keys', b.dataset.car);
-  let rolled = 0;
-  document.getElementById('knob').addEventListener('wheel', e => { e.preventDefault(); rolled += e.deltaY; while (Math.abs(rolled) >= 60) { const way = Math.sign(rolled); rolled -= way * 60; send('keys', 'turn ' + way); } }, {passive: false});
+  let rolled = 0, last = 0;
+  document.getElementById('knob').addEventListener('wheel', e => { e.preventDefault();
+    if (e.timeStamp - last > 300 || rolled * e.deltaY < 0) rolled = 0;
+    last = e.timeStamp; rolled += e.deltaY;
+    const notches = Math.abs(e.deltaY) >= 60 ? Math.round(e.deltaY / 100) || Math.sign(e.deltaY) : Math.trunc(rolled / 60);  // a mouse wheel moves by about 100, a touchpad by a little
+    if (notches) { rolled = 0; send('keys', 'turn ' + Math.max(-9, Math.min(9, notches))); }
+  }, {passive: false});
   document.oncontextmenu = e => e.preventDefault();
   const look = () => fetch('/state').then(r => r.json()).then(show, () => show(null));
   look(); setInterval(look, 1000);

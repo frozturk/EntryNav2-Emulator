@@ -318,13 +318,18 @@ class Phone:
             return
         connection = await self.device.connect(CAR, transport=PhysicalTransport.BR_EDR)
         try:
-            await connection.authenticate()
-        except hci.HCI_Error as e:
-            if e.error_code != hci.HCI_ErrorCode.PIN_OR_KEY_MISSING_ERROR:
-                raise
-            await self.device.keystore.delete_all()  # the car has forgotten this phone
-            await connection.authenticate()
-        await connection.encrypt()
+            try:
+                await connection.authenticate()
+            except hci.HCI_Error as e:
+                if e.error_code != hci.HCI_ErrorCode.PIN_OR_KEY_MISSING_ERROR:
+                    raise
+                await self.device.keystore.delete_all()  # the car has forgotten this phone
+                await connection.authenticate()
+            await connection.encrypt()
+        except Exception:
+            if connection in self.device.connections.values():  # or the next try would find it and do nothing
+                await connection.disconnect()
+            raise
         log.info('connection is encrypted')
 
     pair = connect

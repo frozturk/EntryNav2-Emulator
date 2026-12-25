@@ -38,7 +38,7 @@ RUNNING = 'grep -q car-recorder/listen /proc/$(cat pid 2>/dev/null || echo none)
 STATUS = ('cd %s 2>/dev/null || { echo not there; exit 0; }; cat messages.txt; if %s; then echo running; else echo ended; fi; '
           'wc -c recording.txt; grep -c asked recording.txt; tail -n 1 recording.txt | cut -c1-60; exit 0' % (T, RUNNING))
 STOP = ('cd %s 2>/dev/null || exit 3; if %s; then kill -TERM $(cat pid); fi; n=0; while %s && [ $n -lt 10 ]; do sleep 1; n=$((n+1)); done; '
-        'if %s; then echo it does not end >&2; exit 4; fi; [ -e recording.txt ] || { cat messages.txt >&2; exit 5; }; md5sum recording.txt; cat recording.txt' % (T, RUNNING, RUNNING, RUNNING))
+        'if %s; then echo it does not end >&2; exit 4; fi; [ -s recording.txt ] || { cat messages.txt >&2; exit 5; }; md5sum recording.txt; cat recording.txt' % (T, RUNNING, RUNNING, RUNNING))
 CLEAN = 'rm -f %s/listen %s/questions.txt %s/recording.txt %s/messages.txt %s/pid; rmdir %s && echo removed from the car' % ((T,) * 6)
 
 CODING = ('T=/tmp/car-coding; rm -f $T/read-coding; rmdir $T 2>/dev/null; mkdir -m 700 $T && cat > $T/read-coding && chmod 700 $T/read-coding || exit 4; '
@@ -64,14 +64,15 @@ def main():
     car, run = emulator() if here else (car_login.ssh_command(), '')
     if what == 'coding':
         result = subprocess.run(car + [CODING.replace('RUN', run)], input=(OUT / 'read-coding').read_bytes(), stdout=subprocess.PIPE)
-        blocks = dict(line.split() for line in result.stdout.decode().splitlines())
-        if not blocks:
-            sys.exit('Nothing could be read.')
+        *lines, last = result.stdout.decode().split('\n')[:-1] or ['']
+        if last != 'end' or not lines:
+            sys.exit('Not read, or the connection was lost. Nothing was saved, try again.')
+        blocks = dict(line.split() for line in lines)
         folder = OUT / datetime.datetime.now().strftime('coding-%Y%m%d-%H%M%S')
         folder.mkdir()
         for name, data in blocks.items():
             (folder / ('coding_' + name)).write_bytes(bytes.fromhex(data))
-        print(folder, len(blocks), 'blocks')
+        print(folder, len(blocks), 'blocks' + (', the ones named above are missing' if result.returncode else ''))
     elif what == 'calls':
         (HERE.parent / 'listing.json').unlink(missing_ok=True)  # an earlier list can be from the emulator
         sys.argv = ['copy_from_car.py', 'copy', '--roots', SPEECH] + [w for folder in ('tts', 'grammar', 'navprompts') for w in ('--skip', SPEECH + '/data/' + folder)]

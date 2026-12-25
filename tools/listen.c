@@ -4,7 +4,8 @@
    now?" (Get), once for each function in QUESTIONS, a few per second. These are values that iDrive itself wants to hear about, and
    that BMW's code reads with Get too (questions.sh): to an action the same number would mean "abort". It sends nothing else, offers no block, and leaves out blocks that nobody reads and those of BMW's own programs.
    A line is: time -> block.instance.function.operation data, as in the emulator's car.log. Of blocks that BMW's own programs here
-   offer, and of phone, contacts and messages, only the length is kept: they hold names, numbers and texts. */
+   offer, and of phone, contacts and messages, only the length is kept: they hold names, numbers and texts.
+   Messages are written every 2 seconds, after a look at who offers what: so lines are not always in the order of their times. */
 #include <dlfcn.h>
 #include <poll.h>
 #include <signal.h>
@@ -25,6 +26,9 @@ static FILE *out;
 static long left;
 static struct { unsigned b, k, f; } question[2048];
 static unsigned waiting;
+static struct { double time; uint8_t block, instance, operation; uint16_t function, length; unsigned at; } held[4096]; /* until look() has seen who offers what */
+static uint8_t bytes[1 << 20];
+static unsigned messages, used;
 
 static double now(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec + t.tv_nsec / 1e9; }
 static void on_signal(int number) { (void)number; stop = 1; }
@@ -33,10 +37,22 @@ static void received(void *message, void *unused) {
   const Message *m = message;
   (void)unused;
   if (!m || stop || m->operation > 15 || m->length > 4096 || (m->length && !m->data)) return;
-  left -= fprintf(out, "%.3f -> %02x.%02x.%03x.%x", now(), m->block, m->instance, m->function, m->operation);
-  if (offered[m->block][m->instance] || m->block == 0x50 || m->block == 0x51 || m->block == 0x54) left -= fprintf(out, " (%u bytes)", m->length);
-  else for (unsigned i = 0; i < m->length; i++) left -= fprintf(out, " %02x", m->data[i]);
-  left -= fprintf(out, "\n");
+  if (messages == sizeof held / sizeof *held || used + m->length > sizeof bytes) { left -= fprintf(out, "%.3f too much at once, left out\n", now()); return; }
+  held[messages].time = now(); held[messages].block = m->block; held[messages].instance = m->instance; held[messages].operation = m->operation;
+  held[messages].function = m->function; held[messages].length = m->length; held[messages++].at = used;
+  if (m->length) memcpy(bytes + used, m->data, m->length);
+  used += m->length;
+}
+
+static void write_held(int sure) { /* sure: look() has just succeeded */
+  for (unsigned n = 0; n < messages; n++) {
+    unsigned b = held[n].block, k = held[n].instance;
+    left -= fprintf(out, "%.3f -> %02x.%02x.%03x.%x", held[n].time, b, k, held[n].function, held[n].operation);
+    if (!sure || offered[b][k] || b == 0x50 || b == 0x51 || b == 0x54) left -= fprintf(out, " (%u bytes)", held[n].length);
+    else for (unsigned i = 0; i < held[n].length; i++) left -= fprintf(out, " %02x", bytes[held[n].at + i]);
+    left -= fprintf(out, "\n");
+  }
+  messages = used = 0;
   if (left < 0) stop = 1;
 }
 
@@ -96,11 +112,12 @@ int main(int argc, char **argv) {
   fprintf(out, "%.3f started at %ld\n", now(), (long)time(NULL));
   double until = now() + atol(argv[2]), next = 0, next_question = now() + 3;
   while (!stop && !bad && now() < until) {
-    if (now() >= next) { bad = look(); fflush(out); next = now() + 2; }
+    if (now() >= next) { bad = look(); write_held(!bad); fflush(out); next = now() + 2; }
     if (!bad && now() >= next_question) { ask(); next_question = now() + 0.1; }
     struct pollfd p = {fd, POLLIN, 0};
     if (poll(&p, 1, 100) > 0) bad = bad || !(p.revents & POLLIN) || process();
   }
+  write_held(!bad && !look());
   if (!bad) for (int i = 0; i < 65536; i++) if (joined[i >> 8][i & 255]) leave(i >> 8, i & 255);
   end();
   fprintf(out, "%.3f ended%s\n", now(), bad ? ": vmostd is gone" : left < 0 ? ": the file is full" : "");

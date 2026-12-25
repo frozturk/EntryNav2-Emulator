@@ -76,7 +76,8 @@ class Car:
         self.offered = set()  # what BMW's own programs here offer, such as Bluetooth
         self.sequence, self.position = 0, 0x4000
         self.playing, self.over = None, []  # the connection that plays, and those that lie over it; only the last one is heard
-        self.asked = {}  # connection -> iDrive's request for it, until its source plays
+        self.asked = {}  # connection -> iDrive's requests for it, until its source plays
+        self.untold = {}  # block of a program -> what its sources are told; the first is on its way
         self.held = set()  # push, tilts and buttons that are down
         self.knob(), self.buttons()
         client.sendall(pack(NETWORK_ON, struct.pack('>H', IDRIVE)) + pack(CONFIGURED, b'\x01'))
@@ -144,17 +145,50 @@ class Car:
         STATE[(*CONNECTIONS, TABLE)] = bytes(2) + b''.join(struct.pack('>HB', c, PLAYING) for c in (self.playing, *self.over) if c)
         return status(*CONNECTIONS, TABLE, STATE[(*CONNECTIONS, TABLE)])
 
-    def tell_source(self, connection, activity):
+    def tell_source(self, connection, function, *activity):
+        """One at a time for each program: the next goes out when the last is answered. So it is clear what an answer is about"""
         if connection in SOURCES:
-            *source, number = SOURCES[connection]
-            self.client.sendall(message(*source, ACTIVITY, START_RESULT, bytes([number, activity])) + (message(*source, DEALLOCATE, START_RESULT, bytes([number])) if activity == OFF else b''))
+            queue = self.untold.setdefault(SOURCES[connection][:2], [])
+            queue.append((connection, function, activity, self.asked.get(connection)))
+            if len(queue) == 1:
+                self.send_first(queue)
+
+    def send_first(self, queue):
+        connection, function, activity, _ = queue[0]
+        *source, number = SOURCES[connection]
+        self.client.sendall(message(*source, function, START_RESULT, bytes([number, *activity])))
+
+    def source_answers(self, block, function, operation, data):
+        queue = self.untold.get(block)
+        if not queue or queue[0][1] != function or operation == STATUS and data[:1] != bytes([SOURCES[queue[0][0]][2]]):
+            return  # not an answer: news that nobody needs
+        connection, _, _, requests = queue.pop(0)
+        if queue:
+            self.send_first(queue)
+        if requests is None or self.asked.get(connection) is not requests:
+            return  # it already plays, or was stopped meanwhile
+        activity = ON if connection == self.heard() else PAUSE
+        if operation != STATUS or function == ACTIVITY and data[1:2] not in (bytes([ON]), bytes([PAUSE])):
+            self.stop(connection, there=function == ACTIVITY)
+            self.client.sendall(self.table())
+        elif function == ALLOCATE:
+            self.tell_source(connection, ACTIVITY, activity)
+        else:
+            for request in self.asked.pop(connection):
+                self.client.sendall(message(*CONNECTIONS, BUILD, RESULT_ACK, request))
+            self.client.sendall(self.table())
+            if data[1] != activity:  # something else has started or ended since it was told
+                self.tell_source(connection, ACTIVITY, activity)
+
+    def refuse(self, request):
+        self.client.sendall(message(*CONNECTIONS, BUILD, ERROR_ACK, request[:2] + bytes([7, 1]) + request[2:4]))
 
     def heard(self):
         return self.over[-1] if self.over else self.playing
 
     def tell_heard(self, activity):
         if self.heard() not in self.asked:  # one that is still starting is told when it answers
-            self.tell_source(self.heard(), activity)
+            self.tell_source(self.heard(), ACTIVITY, activity)
 
     def lie_over(self, connection):
         if connection not in self.over:
@@ -163,9 +197,11 @@ class Car:
 
     def stop(self, connection, there=True):
         """there: its program still runs and has to hear about it"""
-        self.asked.pop(connection, None)
+        for request in self.asked.pop(connection, ()):
+            self.refuse(request)
         if there:
-            self.tell_source(connection, OFF)
+            self.tell_source(connection, ACTIVITY, OFF)
+            self.tell_source(connection, DEALLOCATE)
         if connection == self.playing:
             self.playing = None
         elif connection in self.over:
@@ -183,7 +219,7 @@ class Car:
                     self.stop(connection)
             elif connection in SOURCES and SOURCES[connection][:2] in self.offered:
                 if connection in self.asked:
-                    self.asked[connection] = data[:4]
+                    self.asked[connection].append(data[:4])
                     return True
                 if connection != self.playing and connection not in self.over:
                     if connection in OVER:
@@ -191,29 +227,21 @@ class Car:
                     else:
                         self.stop(self.playing)
                         self.playing = connection
-                    self.asked[connection] = data[:4]
-                    *source, number = SOURCES[connection]
-                    self.client.sendall(message(*source, ALLOCATE, START_RESULT, bytes([number])))
+                    self.asked[connection] = [data[:4]]
+                    self.tell_source(connection, ALLOCATE)
                     return True  # iDrive gets its answer when the source plays
             elif connection in OVER and connection not in ADDED:
                 self.lie_over(connection)
             elif connection in ADDED:
-                self.client.sendall(message(block, instance, function, ERROR_ACK, data[:2] + bytes([7, 1]) + data[2:4]))
+                self.refuse(data)
                 return True
             else:
                 self.stop(self.playing)
             self.client.sendall(message(block, instance, function, RESULT_ACK, data[:4]) + self.table())
         elif (block, instance) == STREAMS and operation == START_RESULT and function in (GET_LINE, GIVE_LINE_BACK):
             self.client.sendall(status(block, instance, function, data[:4] + bytes([0, 1, 2, 3]) if function == GET_LINE else data[:3]))
-        elif (block, instance) in (SOURCES[c][:2] for c in (self.playing, *self.over) if c in SOURCES) and function in (ALLOCATE, ACTIVITY) and operation >= STATUS:
-            connection = next((c for c in (self.playing, *self.over) if SOURCES.get(c) == (block, instance, data[0])), None) if operation == STATUS and data else None
-            activity = ON if connection == self.heard() else PAUSE
-            if connection and function == ALLOCATE:
-                self.tell_source(connection, activity)
-            elif connection in self.asked and data[1] in (ON, PAUSE):
-                self.client.sendall(message(*CONNECTIONS, BUILD, RESULT_ACK, self.asked.pop(connection)) + self.table())
-                if data[1] != activity:  # something else has started or ended since it was told
-                    self.tell_source(connection, activity)
+        elif (block, instance) in (source[:2] for source in SOURCES.values()) and function in (ALLOCATE, DEALLOCATE, ACTIVITY) and operation >= STATUS:
+            self.source_answers((block, instance), function, operation, data)
         else:
             return False
         return True
@@ -238,6 +266,7 @@ class Car:
             elif kind in (REGISTER, DEREGISTER):
                 (self.offered.add if kind == REGISTER else self.offered.discard)((body[0], body[1]))
                 self.client.sendall(self.registry())
+                self.untold.pop((body[0], body[1]), None)
                 if kind == DEREGISTER:  # its program has ended: what it played is over
                     gone = [c for c in (self.playing, *self.over) if c in SOURCES and SOURCES[c][:2] == (body[0], body[1])]
                     for connection in gone:

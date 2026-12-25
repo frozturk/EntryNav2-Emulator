@@ -1,4 +1,4 @@
-/* read-coding: print the car's coding, one block per line: name and data (hex). Runs in the car, see record_car.py.
+/* read-coding: print the car's coding, one block per line: name and data (hex), and "end". Runs in the car, see record_car.py.
    It makes the same three calls as BMW's own speechstarter, which reads the coding at every start of the car. It writes nothing. */
 #include <dlfcn.h>
 #include <stdio.h>
@@ -24,5 +24,6 @@ int main(void) {
     printf("\n");
   }
   end();
+  printf("end\n");
   return bad;
 }
