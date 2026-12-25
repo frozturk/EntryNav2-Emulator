@@ -41,7 +41,7 @@ The files end up in `car-<date>/rootfs.tar.gz`. Extract it in Linux to `/home/cp
 
 ## Run iDrive
 
-**Double-click `iDrive.cmd`.** The menu appears after 20 to 35 seconds. Close the window to stop everything.
+**Double-click `iDrive.cmd`.** The menu appears after 15 to 30 seconds. Close the window to stop everything.
 
 | Key | iDrive controller |
 |---|---|
@@ -62,7 +62,7 @@ A key stays down as long as you hold it, and a held arrow key keeps turning.
 
 **Or click: double-click `Buttons.cmd`** while iDrive runs. It opens a small window with the car's buttons, the round controller, the gears and the pretend phone (see below). Only this PC can reach it.
 
-Only apps in iDrive's menu hear about gear, speed and calls, not iDrive's own pages. Not there: clock, other vehicle data, navigation maps. iDrive itself makes no sound: in the car the amplifier makes the gongs.
+iDrive's own pages and apps in its menu hear about gear, speed, engine speed and temperatures; only apps hear about the pretend calls. Vehicle settings and Vehicle status open, but the pretend car ignores what is changed there. Not there: clock, fuel and trip data, parking sensors, navigation maps. iDrive itself makes no sound: in the car the amplifier makes the gongs.
 
 ## A real phone over Bluetooth
 
@@ -129,9 +129,9 @@ Real BMW programs: `HmiMain3D`, `vmostd`, `sd-daemon`, `PersistencyManager`, D-B
 
 | Stand-in | Replaces |
 |---|---|
-| `car.py` | `ipcvmost`, the link to the rest of the car: who is in the network, "power is on" (`D1.02`), the controller (`E5.03`, functions `C46` turn/push/tilt, `C47` buttons), the amplifier ("nothing is broken", `22.02`), and for Bluetooth music the connection master (`03.00`) and stream manager (`F3.08`). An add-on's own sound sources: `EVO_SOURCES="315=24.70.1 317=50.04.1+"` (connection = block.instance.source, `+`: pauses what plays); at the end it says "switching off" (`F1`, message 1). Everything else iDrive asks for gets no answer |
+| `car.py` | `ipcvmost`, the link to the rest of the car: who is in the network, "power is on" (`D1.02`), the controller (`E5.03`, functions `C46` turn/push/tilt, `C47` buttons), the amplifier ("nothing is broken", `22.02`), and for Bluetooth music the connection master (`03.00`) and stream manager (`F3.08`). An add-on's own sound sources: `EVO_SOURCES="315=24.70.1 317=50.04.1+"` (connection = block.instance.source, `+`: pauses what plays); at the end it says "switching off" (`F1`, message 1). The car's own values (`05.00`: ignition, gear, speed, tyres and more) are what a real car answered while it stood in P; the chassis number and the mileage are made up. Everything else iDrive asks for gets no answer |
 | `ilm.c`, `show-all.c`, `window-control.c` | BMW's window manager and its `LayerManagerControl`; `show-all.c` also reads the keyboard |
-| `make-coding.py`, `settings.c` | the car's coding and stored settings. With a coding from `record_car.py coding` in `recordings/`: that car's, so the menus show what it has. Without: BMW's `Rueko` defaults plus F20, no rear-seat screens and the iDrive 6 design (`HMI_ID_VERSION_id6_light`; `id5_plus_plus` is the older design with six small tiles). Always 1440x540, English, no driver profiles, and Apple's chip there but iAP not used, or BMW's player refuses iPhones |
+| `make-coding.py`, `settings.c` | the car's coding and stored settings. With a coding from `record_car.py coding` in `recordings/`: that car's, so the menus show what it has. Without: BMW's `Rueko` defaults plus F20, no rear-seat screens and the iDrive 6 design (`HMI_ID_VERSION_id6_light`; `id5_plus_plus` is the older design with six small tiles). 1440x540 unless `EVO_SIZE` says otherwise, English, no driver profiles, and Apple's chip there but iAP not used, or BMW's player refuses iPhones |
 | `make-shaders.py`, `shaders.c` | shaders compiled for the car's graphics chip (PowerVR SGX), translated instruction by instruction to GLSL. 1,703 of 1,728 work; the other 25 draw nothing (mostly parking sensors, energy flow, other models). `run.sh` prints them. The instruction patterns come from [Vita3K](https://github.com/Vita3K/Vita3K) |
 | `capture.c` | nothing: it counts frames and records one frame step by step into `/mock/frame` when `/mock/capture` exists, for finding wrong shaders |
 | `vehicle.c` | the car's values for apps in the menu (`driving.gear`, `driving.speedActual`, `communication.callStatus0` and `1`, `sensors.PDCStatus`): passes on what `car.py` writes, through BMW's own function. The gears (1 N, 2 R, 3 P, 5 D), the speed and park assist (1 on, 2 off) look as in a real car; the form of the calls is assumed |

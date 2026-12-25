@@ -3,6 +3,7 @@ python3 car.py FOLDER_WITH_SOCKETS LOG KEYS    KEYS: a socket that takes the wor
 
 A message is: magic, 0x67 + length (3 bytes), kind, body. A MOST message (kind 2) has its data first, then
 address (2 bytes), function block, instance, function (2 bytes), operation, 0."""
+import json
 import os
 import pathlib
 import selectors
@@ -45,6 +46,32 @@ RELEASE_AFTER = 0.15
 GEARS = {'N': 1, 'R': 2, 'P': 3, 'D': 5}
 VEHICLE = {'driving.gear': 3, 'driving.speedActual': 0, 'communication.callStatus0': 0, 'communication.callStatus1': 0, 'sensors.PDCStatus': 2,
            'engine.temperature': '{"temperature":{"engine":50,"oil":38}}', 'sensors.temperatureExterior': 7.0, 'engine.RPMSpeed': 0}
+# The same for iDrive itself: what a real car (1 series, F20) answers while it stands in P. Without the ignition key iDrive waits 5 seconds
+# at its start. The chassis number and the mileage are made up; what has no name here is not known
+OWN = (0x05, 0x00)
+IGNITION, GEAR, SPEED, REVS, HEAT = 0x21f, 0x228, 0x621, 0xcd0, 0xcb8  # these follow VEHICLE
+CAR_VALUES = {(*OWN, function): bytes.fromhex(data) for function, data in {
+    0x224: '000000000300',  # ignition key
+    0xc75: '30413030303030',  # chassis number, its last seven characters
+    0xca0: '0000c350',  # mileage
+    0xc01: 'ff00a0a0a0', 0xc02: '0016001700170017', 0xc09: '002e002e002f002d',  # tyres: monitoring is on, pressures, a value for each wheel
+    0x22b: '00', 0x22c: '03', 0x800: '00', 0x900: '0ffe', 0x901: 'fc', 0xc0c: '80', 0xc14: '380202020202 00033fffffff',
+    0xc16: '010201000204 0303030fffff', 0xc18: 'fe3f3f3f0303030303ffffff', 0xc1f: '020102010101010103010101', 0xc20: '0000030303030303',
+    0xc31: '02', 0xc35: '0000020202140201', 0xc38: '000000020001030303ffffff', 0xc50: '07', 0xc7a: '030cffffffffffff', 0xc7b: '0000', 0xc7c: '00'}.items()}
+
+
+def follow_vehicle():
+    """Put VEHICLE into the values for iDrive; returns those that have changed"""
+    speed, revs = VEHICLE['driving.speedActual'], VEHICLE['engine.RPMSpeed']
+    heat = json.loads(VEHICLE['engine.temperature'])['temperature']
+    before = dict(CAR_VALUES)
+    CAR_VALUES.update({(*OWN, function): data for function, data in {
+        IGNITION: bytes([10, 8 if speed else 7 if revs else 5, 13]),  # ignition on; driving, engine running, engine off
+        GEAR: bytes([VEHICLE['driving.gear']]), SPEED: struct.pack('>H', speed * 64), REVS: struct.pack('>H', revs * 4),
+        HEAT: bytes([heat['engine'] + 48, heat['oil'] + 48])}.items()})
+    return [key for key, data in CAR_VALUES.items() if before.get(key) != data]
+
+
 folder, log = pathlib.Path(sys.argv[1]), open(sys.argv[2], 'w', buffering=1)
 
 
@@ -75,7 +102,7 @@ def status(block, instance, function, data):
 
 class Car:
     def __init__(self, client):
-        self.client, self.buffer, self.blocks = client, b'', {(b, i) for b, i, _ in STATE} | {CONTROLLER}
+        self.client, self.buffer, self.blocks = client, b'', {(b, i) for b, i, _ in STATE} | {CONTROLLER, OWN}
         self.offered = set()  # what BMW's own programs here offer, such as Bluetooth
         self.sequence, self.position = 0, 0x4000
         self.playing, self.over = None, []  # the connection that plays, and those that lie over it; only the last one is heard
@@ -120,6 +147,7 @@ class Car:
                 else:
                     VEHICLE['sensors.PDCStatus'] = {'on': 1, 'off': 2}[value]
                 tell_vehicle()
+                self.client.sendall(b''.join(status(*key, CAR_VALUES[key]) for key in follow_vehicle()))
                 continue
             if word == 'turn':
                 self.position = (self.position + int(next(words))) % 0x10000
@@ -293,14 +321,18 @@ class Car:
             self.announce()
         elif function == 0x001:  # iDrive subscribes: control, its address, then the functions it wants to hear about
             for wanted, in struct.iter_unpack('>H', body[3:-8]):
-                if (block, instance, wanted) in STATE:
-                    self.client.sendall(status(block, instance, wanted, STATE[block, instance, wanted]))
-        elif operation == GET and (block, instance, function) in STATE:
-            self.client.sendall(status(block, instance, function, STATE[block, instance, function]))
+                self.answer(block, instance, wanted)
+        elif operation == GET:
+            self.answer(block, instance, function)
+
+    def answer(self, *key):
+        for values in (STATE, CAR_VALUES):
+            if key in values:
+                self.client.sendall(status(*key, values[key]))
 
 
 folder.mkdir(parents=True, exist_ok=True)
-tell_vehicle()
+tell_vehicle(), follow_vehicle()
 poll = selectors.DefaultSelector()
 for name in ('IMC_Vmost_socket', 'IMC_Vmost_socket_high'):
     path = folder / name

@@ -1,11 +1,15 @@
-Q=/qemu-arm; B="$Q /bin/busybox"
+Q=/qemu-arm; B="$Q /bin/busybox"; BUS=/tmp/session_bus_socket; SYSTEM=/var/run/dbus/system_bus_socket; MOST=/var/run/vmost_sockstream
+wait_for() { n=0; until "$@" || [ $n -ge 80 ]; do $B usleep 50000; n=$((n+1)); done; "$@" || echo "waited in vain: $*"; }  # 4 seconds at most
+sockets() { [ -S $BUS ] && [ -S $SYSTEM ] && [ -S $MOST ]; }
+$B rm -f $SYSTEM $MOST
 $B mkdir -p /tmp/sd_standby /mock /run/dbus /var/lib/dbus /var/local/data/HMI /Data/mnt-c /Data/mnt-wt /Data/mnt-backup; echo 0123456789abcdef0123456789abcdef > /var/lib/dbus/machine-id
 $Q -E LD_PRELOAD=/gl/log.so /usr/local/bin/vmostd > /evo-vd.log 2>&1 &
 $Q /bin/dbus-daemon --session --nofork --nopidfile --address=unix:path=/tmp/session_bus_socket > /tmp/d.log 2>&1 &
 $Q /bin/dbus-daemon --system --nofork --nopidfile > /tmp/d2.log 2>&1 &
 (LD_LIBRARY_PATH=/usr/local/lib $Q -E LD_PRELOAD=/gl/folders.so /usr/local/bin/sd-daemon > /evo-sd.log 2>&1; echo "service finder stopped: $?" >> /evo-sd.log) &
-$B sleep 1; LD_LIBRARY_PATH=/usr/local/lib $Q -E LD_PRELOAD=/gl/folders.so /usr/local/bin/PersistencyManager 20480 1024 0 > /evo-pers.log 2>&1 &
-P=$!; $B sleep 3; $B ls /tmp/sd_standby; $B kill -0 $P && echo "settings service still running"; $B ls -la /dev/shm; $B find /Data/ | $B head -n 20
+wait_for sockets; LD_LIBRARY_PATH=/usr/local/lib $Q -E LD_PRELOAD=/gl/folders.so /usr/local/bin/PersistencyManager 20480 1024 0 > /evo-pers.log 2>&1 &
+# the settings are there when their service has offered its second block
+P=$!; wait_for $B grep -q "RegFBlock(f6.81" /evo-vd.log; $B kill -0 $P && echo "settings service still running"; $B ls -la /dev/shm; $B find /Data/ | $B head -n 20
 # Bluetooth: connections, phone, messages, contacts and music, if evo-run.sh has found an adapter
 if [ -e /dev/ttyBT ]; then
   $B mkdir -p /sys/class/gpio/gpio219; echo 0 > /sys/class/gpio/gpio219/value; $B rm -f /var/tmp/alps_sock_serv
