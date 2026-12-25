@@ -1,11 +1,12 @@
 """Write the coding for the emulator, using the feature table inside BMW's libhmicoding.so.
 
-python3 make-coding.py LIBHMICODING OUTPUT_FOLDER [RECORDINGS]
+python3 make-coding.py LIBHMICODING OUTPUT_FOLDER [RECORDINGS]     EVO_SIZE=800x480: the small screen instead of the wide one
 python3 make-coding.py LIBHMICODING --list WORD
 With a real car's coding in RECORDINGS (tools/record_car.py coding; the newest counts) it uses that and changes only what FOR_THE_PC names.
 Without one it starts from BMW's own defaults for older cars (opt/hmi/data/ro/Rueko) and also sets what F20 names.
 """
 import collections
+import os
 import pathlib
 import re
 import struct
@@ -18,10 +19,12 @@ BLOCKS = {0x3000: 'HMI', 0x3001: 'EXBOX', 0x3002: 'AUDIO_TUNER_TRAFFIC', 0x3003:
           0x300d: 'KOMBI', 0x300f: 'CAF_ID'}
 DEFAULTS = {'EXBOX': 'ExBox', 'AUDIO_TUNER_TRAFFIC': 'Audio_System', 'SYSTEM_EINSTELLUNGEN': 'System_Adjustment',
             'TELEFON_TELEMATIK_ONLINE': 'Telefon_Telematik_Online'}
-# The wide screen, English, and Bluetooth music from an iPhone: BMW's player refuses iPhones in a car without the Apple chip. With the
+# English, and Bluetooth music from an iPhone: BMW's player refuses iPhones in a car without the Apple chip. With the
 # chip, but without Apple's own link (iAP, which would really need it), it uses the usual Bluetooth way.
 # No driver profiles: their names come from the car, and without them iDrive asks at every start who is driving.
-FOR_THE_PC = """CID_DISPLAY_RES_1440_540 CID_DISPLAY_SIZE_10_25 DISPLAY_SIZE_RESOLUTION_10_25_1440x540 DISPLAY_VARIANTE_breites_display
+SCREENS = {'1440x540': 'CID_DISPLAY_RES_1440_540 CID_DISPLAY_SIZE_10_25 DISPLAY_SIZE_RESOLUTION_10_25_1440x540 DISPLAY_VARIANTE_breites_display',
+           '800x480': 'CID_DISPLAY_RES_800_480 CID_DISPLAY_SIZE_6_5 DISPLAY_SIZE_RESOLUTION_6_5_800x480 DISPLAY_VARIANTE_schmales_display'}
+FOR_THE_PC = SCREENS[os.environ.get('EVO_SIZE') or '1440x540'].split() + """
 LANGUAGE_ENGLISH_UK_master LANGUAGE_GERMAN_list API_APPLE_AUTH_CHIP_ON_OFF ENT_BTAS_IAP_nicht_aktiv PIA_MMI_kein_pia_menue""".split()
 F20 = """BAUREIHE_F20 PRODUKTLINIE_lk HMI_BRAND_bmw HMI_VERSION_id5 HMI_ID_VERSION_id6_light KOMBI_CIC_kombi_high
 TYP_LENKUNG_linkslenker RSE_kein_rse""".split()

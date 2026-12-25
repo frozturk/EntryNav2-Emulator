@@ -121,7 +121,7 @@ What we found out about BMW's messages is in [NOTES.md](NOTES.md).
 
 ## How it works
 
-For tests without a window: `standins/run.sh` runs 45 seconds on an invisible screen (`EVO_SECONDS` sets how long). `standins/press.py turn 1 push` presses keys from a script; `hold push` and `let push` press and let go; `gear R`, `speed 30`, `call on` and `parking on` (park assist) change what the car says. Pictures and the car's messages (`car.log`) land in `/home/cpbuild/evo-shots`, iDrive's log in `/home/cpbuild/evo-root/evo-out.log`. Only one emulator runs at a time.
+For tests without a window: `standins/run.sh` runs 45 seconds on an invisible screen (`EVO_SECONDS` sets how long, `EVO_SIZE=800x480` gives the small screen). `standins/press.py turn 1 push` presses keys from a script; `hold push` and `let push` press and let go; `gear R`, `speed 30`, `call on` and `parking on` (park assist) change what the car says, `engine 92 104`, `outside 7` and `revs 950` the coolant, oil and outside temperature and the engine speed. `standins/replay.py RECORDING 30` plays these from a car's recording, here 30 times faster. Pictures and the car's messages (`car.log`) land in `/home/cpbuild/evo-shots`, iDrive's log in `/home/cpbuild/evo-root/evo-out.log`. Only one emulator runs at a time.
 
 It draws on the PC's graphics card (NVIDIA if there is one): ARM programs have no driver for it, so they send their drawing commands to `virgl_test_server` on the PC side. About 40 pictures a second while moving, against 1 to 3 with the processor. `EVO_GPU=0` uses the processor. `FRAMES` in iDrive's log counts the pictures of each second.
 

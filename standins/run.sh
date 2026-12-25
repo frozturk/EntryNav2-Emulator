@@ -1,6 +1,6 @@
 #!/bin/bash
 # Build the stand-ins and start iDrive from the copy. As root in WSL. By default an invisible screen for 45 seconds;
-# EVO_WINDOW=1 opens a window on the PC, EVO_SECONDS sets how long.
+# EVO_WINDOW=1 opens a window on the PC, EVO_SECONDS sets how long, EVO_SIZE=800x480 the small screen.
 # Results: /home/cpbuild/evo-root/evo-out.log and pictures in /home/cpbuild/evo-shots.
 set -eu
 H=$(cd "$(dirname "$0")" && pwd); R=/home/cpbuild/evo-root; W=/home/cpbuild/evo-build; G=/home/cpbuild/arm-gfx/x
@@ -24,7 +24,6 @@ gcc -O2 -Wall -Wextra -static -o to-speakers "$H/bluetooth/to-speakers.c"; cp to
 python3 "$H/make-shaders.py" "$R/opt/hmi/data/ro" "$R/mock/shaders"
 cp capture.so folders.so ilm.so settings.so log.so log-all.so shaders.so vehicle.so "$R/gl/"; cp -L "$G/lib/arm-linux-gnueabihf/ld-linux-armhf.so.3" "$R/gl/ld.so"
 [ -e "$R/opt/hmi/bin/HmiMain3D.evo" ] || { python3 "$H/use-new-loader.py" "$R/opt/hmi/bin/HmiMain3D" "$R/opt/hmi/bin/HmiMain3D.evo"; chmod 755 "$R/opt/hmi/bin/HmiMain3D.evo"; }
-python3 "$H/make-coding.py" "$R/opt/hmi/lib/libhmicoding.so" "$R/mock" "$H/../recordings"
 # BMW's programs start shell commands themselves, which needs a shell for this PC; the network check always says "up"
 [ -e "$R/bin/busybox.pc" ] || {
   cp /bin/busybox "$R/bin/busybox.pc"
@@ -37,6 +36,7 @@ gcc -O2 -Wall -Wextra -static -o window-control "$H/window-control.c"
 [ -e "$R/usr/bin/LayerManagerControl.bmw" ] || mv "$R/usr/bin/LayerManagerControl" "$R/usr/bin/LayerManagerControl.bmw"; cp window-control "$R/usr/bin/LayerManagerControl"
 touch built
 fi
+python3 "$H/make-coding.py" "$R/opt/hmi/lib/libhmicoding.so" "$R/mock" "$H/../recordings"
 # add-ons: folders named in addons.txt, one per line, from here. Each may have a prepare.sh (runs now) and a start.sh (evo-run.sh
 # runs it once the screen is there). EVO_ADDONS=0: without them
 L=$H/../addons.txt; [ "${EVO_ADDONS:-}" != 0 ] || L=/dev/null

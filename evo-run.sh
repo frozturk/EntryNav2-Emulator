@@ -46,12 +46,13 @@ python3 "$2/standins/car.py" "$R/var/run" /home/cpbuild/evo-shots/car.log /home/
 (while [ ! -e "$R/run/switch-off" ]; do sleep 0.5; done; python3 "$2/standins/press.py" off) &
 mkdir -p "$R/gfx"; mount --bind /home/cpbuild/arm-gfx/x "$R/gfx"
 if [ -n "${EVO_SCREEN:-}" ]; then
+  SIZE=${EVO_SIZE:-1440x540}
   chmod 700 "$R/run/system/0"
   printf "[core]\nidle-time=0\nmodules=%s\n" "${EVO_MODULES:-}" > "$R/run/weston.ini"
   # EVO_WINDOW=1: a window on the PC (through WSLg) instead of an invisible screen; closing it ends the run
   if [ -n "${EVO_WINDOW:-}" ]; then SCREEN="--backend=wayland --display=/mnt/wslg/runtime-dir/wayland-0"; else SCREEN=--backend=headless; fi
   (EVO_KEYS=/home/cpbuild/evo-shots/keys EVO_WINDOWS="$R/run/windows" XDG_RUNTIME_DIR="$R/run/system/0" weston --config="$R/run/weston.ini" $SCREEN --renderer=pixman \
-    --width=1440 --height=540 --socket=wayland-0 --debug --shell="$EVO_SCREEN" > "$R/run/weston.log" 2>&1; touch "$R/run/screen-closed") &
+    --width=${SIZE%x*} --height=${SIZE#*x} --socket=wayland-0 --debug --shell="$EVO_SCREEN" > "$R/run/weston.log" 2>&1; touch "$R/run/screen-closed") &
   for i in 1 2 3 4 5 6 7 8 9 10; do [ -S "$R/run/system/0/wayland-0" ] && break; sleep 0.3; done
   # sound, and the start.sh of each add-on
   python3 "$2/standins/pc-sound.py" "$R/run/pc-sound" /home/cpbuild/evo-shots/sound.log 2> /home/cpbuild/evo-shots/sound.err &
