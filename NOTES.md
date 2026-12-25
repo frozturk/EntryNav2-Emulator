@@ -13,6 +13,9 @@ An address is block.instance.function, for example `E5.03.C47`. The kinds of mes
 | `05.00.21F` | three bytes: ignition (10 on, 12 and 13 while the engine starts), engine (5 off, 7 running, 8 driving), 13. Without it My Vehicle's pages stay grey |
 | `05.00.228` | gear: 1 N, 2 R, 3 P, from 5 on D, counting up with the gear |
 | `05.00.621` / `CD0` / `CB8` | speed x 64 / engine speed x 4 / coolant and oil, each + 48. They fit a recorded drive, not compared with the car's displays |
+| `C0.03.C27` | parking sensors: `A0` on (from reverse until 15 km/h), `20` off |
+| `C0.03.C26` / `C25` | distances behind / ahead in centimetres, six bytes from left to right: outer corner, corner, two in the middle, corner, outer corner. `FD` nothing near, `FE` no sensor |
+| `C0.03.C22` | opens the parking view: which one (bits: 1 only sensors, 2 from above, 4 rear camera), then 1 show or 0 close. From BMW's code, not seen in a car |
 | `E5.03`, `C46` / `C47` | controller: turn, push, tilt / buttons |
 | `F1`, function 1, kind C, no data | the car is switching off. Only then do BMW's programs save paired phones |
 | `03.00` | connection master, connects sound sources with the speakers |

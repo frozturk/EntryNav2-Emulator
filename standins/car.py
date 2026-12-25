@@ -59,6 +59,21 @@ CAR_VALUES = {(*OWN, function): bytes.fromhex(data) for function, data in {
     0xc16: '010201000204 0303030fffff', 0xc18: 'fe3f3f3f0303030303ffffff', 0xc1f: '020102010101010103010101', 0xc20: '0000030303030303',
     0xc31: '02', 0xc35: '0000020202140201', 0xc38: '000000020001030303ffffff', 0xc50: '07', 0xc7a: '030cffffffffffff', 0xc7b: '0000', 0xc7c: '00'}.items()}
 
+# parking sensors, as the same car sent them: on in reverse and off from 15 km/h (here also in P). Distances from left to right in centimetres.
+# The view's two bytes are not from a car but from what iDrive does with them: which view (1: only the sensors), show it (1) or not
+PARKING, SENSORS, VIEW = (0xc0, 0x03), 0xc27, 0xc22
+NOTHING, NO_SENSOR = 0xfd, 0xfe  # the corners' outer sensors are missing in this car
+DISTANCES = {'ahead': 0xc25, 'behind': 0xc26}
+
+
+def distance(value):
+    """value: centimetres in the middle, 20 more at the corners, or 'off' when nothing is near"""
+    middle, corner = (NOTHING, NOTHING) if value == 'off' else (min(int(value) + more, NOTHING) for more in (0, 20))
+    return bytes([NO_SENSOR, corner, middle, middle, corner, NO_SENSOR])
+
+
+CAR_VALUES.update({(*PARKING, SENSORS): b'\x20', (*PARKING, VIEW): bytes(2), **{(*PARKING, function): distance('off') for function in DISTANCES.values()}})
+
 
 def follow_vehicle():
     """Put VEHICLE into the values for iDrive; returns those that have changed"""
@@ -69,6 +84,10 @@ def follow_vehicle():
         IGNITION: bytes([10, 8 if speed else 7 if revs else 5, 13]),  # ignition on; driving, engine running, engine off
         GEAR: bytes([VEHICLE['driving.gear']]), SPEED: struct.pack('>H', speed * 64), REVS: struct.pack('>H', revs * 4),
         HEAT: bytes([heat['engine'] + 48, heat['oil'] + 48])}.items()})
+    if VEHICLE['driving.gear'] == GEARS['R']:
+        CAR_VALUES[(*PARKING, SENSORS)], CAR_VALUES[(*PARKING, VIEW)] = b'\xa0', b'\1\1'
+    elif speed >= 15 or VEHICLE['driving.gear'] == GEARS['P']:
+        CAR_VALUES[(*PARKING, SENSORS)], CAR_VALUES[(*PARKING, VIEW)] = b'\x20', bytes(2)
     return [key for key, data in CAR_VALUES.items() if before.get(key) != data]
 
 
@@ -102,7 +121,7 @@ def status(block, instance, function, data):
 
 class Car:
     def __init__(self, client):
-        self.client, self.buffer, self.blocks = client, b'', {(b, i) for b, i, _ in STATE} | {CONTROLLER, OWN}
+        self.client, self.buffer, self.blocks = client, b'', {(b, i) for b, i, _ in STATE} | {CONTROLLER, OWN, PARKING}
         self.offered = set()  # what BMW's own programs here offer, such as Bluetooth
         self.sequence, self.position = 0, 0x4000
         self.playing, self.over = None, []  # the connection that plays, and those that lie over it; only the last one is heard
@@ -124,7 +143,8 @@ class Car:
 
     def press(self, words):
         """turn N, push, up, down, left, right, button 1-7 (with hold or let before it: only down or up), off (the car switches off: programs save),
-        gear P, R, N or D, speed KMH, engine COOLANT OIL, outside CELSIUS, revs N, call on, off or switch, parking on or off (park assist), or say BLOCK INSTANCE FUNCTION DATA (hex)"""
+        gear P, R, N or D, speed KMH, engine COOLANT OIL, outside CELSIUS, revs N, call on, off or switch, parking on or off (park assist),
+        behind or ahead CENTIMETRES or off (parking sensors), or say BLOCK INSTANCE FUNCTION DATA (hex)"""
         words = iter(words)
         for word in words:
             release, how = None, word if word in ('hold', 'let') else None
@@ -148,6 +168,11 @@ class Car:
                     VEHICLE['sensors.PDCStatus'] = {'on': 1, 'off': 2}[value]
                 tell_vehicle()
                 self.client.sendall(b''.join(status(*key, CAR_VALUES[key]) for key in follow_vehicle()))
+                continue
+            if word in DISTANCES:
+                key = (*PARKING, DISTANCES[word])
+                CAR_VALUES[key] = distance(next(words))
+                self.client.sendall(status(*key, CAR_VALUES[key]))
                 continue
             if word == 'turn':
                 self.position = (self.position + int(next(words))) % 0x10000

@@ -13,7 +13,7 @@ PORT = int(sys.argv[1]) if len(sys.argv) > 1 else 8770
 SHOTS = Path('/home/cpbuild/evo-shots')
 # what may be passed on, to whom: car.py and fake-phone.py
 ALLOWED = {
-    'keys': re.compile(r'((hold |let )?(push|up|down|left|right|button [1-7])|turn -?[1-9]|gear [PRND]( speed \d{1,3})?|parking (on|off))'),
+    'keys': re.compile(r'((hold |let )?(push|up|down|left|right|button [1-7])|turn -?[1-9]|gear [PRND]( speed \d{1,3})?|parking (on|off)|(behind|ahead) (\d{1,3}|off))'),
     'phone-keys': re.compile(r'pair|connect|leave|ring|answer|dial|hangup'),
 }
 

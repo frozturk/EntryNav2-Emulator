@@ -54,15 +54,15 @@ The files end up in `car-<date>/rootfs.tar.gz`. Extract it in Linux to `/home/cp
 | Key | The car says |
 |---|---|
 | P | gear P, standing still (also at the start) |
-| R | reverse |
+| R | reverse: the parking sensors' view opens. It closes from 15 km/h, or in P |
 | F | gear D, 50 km/h |
 | C | a call begins or ends |
 
 A key stays down as long as you hold it, and a held arrow key keeps turning.
 
-**Or click: double-click `Buttons.cmd`** while iDrive runs. It opens a small window with the car's buttons, the round controller, the gears and the pretend phone (see below). Only this PC can reach it.
+**Or click: double-click `Buttons.cmd`** while iDrive runs. It opens a small window with the car's buttons, the round controller, the gears, how far away something behind the car is, and the pretend phone (see below). Only this PC can reach it.
 
-iDrive's own pages and apps in its menu hear about gear, speed, engine speed and temperatures; only apps hear about the pretend calls. Vehicle settings and Vehicle status open, but the pretend car ignores what is changed there. Not there: clock, fuel and trip data, parking sensors, navigation maps. iDrive itself makes no sound: in the car the amplifier makes the gongs.
+iDrive's own pages and apps in its menu hear about gear, speed, engine speed and temperatures; only apps hear about the pretend calls. Vehicle settings and Vehicle status open, but the pretend car ignores what is changed there. Not there: clock, fuel and trip data, navigation maps, cameras. iDrive itself makes no sound: in the car the amplifier makes the gongs.
 
 ## A real phone over Bluetooth
 
@@ -121,7 +121,7 @@ What we found out about BMW's messages is in [NOTES.md](NOTES.md).
 
 ## How it works
 
-For tests without a window: `standins/run.sh` runs 45 seconds on an invisible screen (`EVO_SECONDS` sets how long, `EVO_SIZE=800x480` gives the small screen). `standins/press.py turn 1 push` presses keys from a script; `hold push` and `let push` press and let go; `gear R`, `speed 30`, `call on` and `parking on` (park assist) change what the car says, `engine 92 104`, `outside 7` and `revs 950` the coolant, oil and outside temperature and the engine speed. `standins/replay.py RECORDING 30` plays these from a car's recording, here 30 times faster. Pictures and the car's messages (`car.log`) land in `/home/cpbuild/evo-shots`, iDrive's log in `/home/cpbuild/evo-root/evo-out.log`. Only one emulator runs at a time.
+For tests without a window: `standins/run.sh` runs 45 seconds on an invisible screen (`EVO_SECONDS` sets how long, `EVO_SIZE=800x480` gives the small screen). `standins/press.py turn 1 push` presses keys from a script; `hold push` and `let push` press and let go; `gear R`, `speed 30`, `call on` and `parking on` (park assist) change what the car says, `behind 60` and `ahead 60` how many centimetres the parking sensors see (`off`: nothing), `engine 92 104`, `outside 7` and `revs 950` the coolant, oil and outside temperature and the engine speed. `standins/replay.py RECORDING 30` plays these from a car's recording, here 30 times faster. Pictures and the car's messages (`car.log`) land in `/home/cpbuild/evo-shots`, iDrive's log in `/home/cpbuild/evo-root/evo-out.log`. Only one emulator runs at a time.
 
 It draws on the PC's graphics card (NVIDIA if there is one): ARM programs have no driver for it, so they send their drawing commands to `virgl_test_server` on the PC side. About 40 pictures a second while moving, against 1 to 3 with the processor. `EVO_GPU=0` uses the processor. `FRAMES` in iDrive's log counts the pictures of each second.
 
@@ -129,10 +129,10 @@ Real BMW programs: `HmiMain3D`, `vmostd`, `sd-daemon`, `PersistencyManager`, D-B
 
 | Stand-in | Replaces |
 |---|---|
-| `car.py` | `ipcvmost`, the link to the rest of the car: who is in the network, "power is on" (`D1.02`), the controller (`E5.03`, functions `C46` turn/push/tilt, `C47` buttons), the amplifier ("nothing is broken", `22.02`), and for Bluetooth music the connection master (`03.00`) and stream manager (`F3.08`). An add-on's own sound sources: `EVO_SOURCES="315=24.70.1 317=50.04.1+"` (connection = block.instance.source, `+`: pauses what plays); at the end it says "switching off" (`F1`, message 1). The car's own values (`05.00`: ignition, gear, speed, tyres and more) are what a real car answered while it stood in P; the chassis number and the mileage are made up. Everything else iDrive asks for gets no answer |
+| `car.py` | `ipcvmost`, the link to the rest of the car: who is in the network, "power is on" (`D1.02`), the controller (`E5.03`, functions `C46` turn/push/tilt, `C47` buttons), the amplifier ("nothing is broken", `22.02`), and for Bluetooth music the connection master (`03.00`) and stream manager (`F3.08`). An add-on's own sound sources: `EVO_SOURCES="315=24.70.1 317=50.04.1+"` (connection = block.instance.source, `+`: pauses what plays); at the end it says "switching off" (`F1`, message 1). The car's own values (`05.00`: ignition, gear, speed, tyres and more) are what a real car answered while it stood in P; the chassis number and the mileage are made up. The parking sensors (`C0.03`) are as in that car; only the message that opens their view (`C22`) comes from reading BMW's code. Everything else iDrive asks for gets no answer |
 | `ilm.c`, `show-all.c`, `window-control.c` | BMW's window manager and its `LayerManagerControl`; `show-all.c` also reads the keyboard |
 | `make-coding.py`, `settings.c` | the car's coding and stored settings. With a coding from `record_car.py coding` in `recordings/`: that car's, so the menus show what it has. Without: BMW's `Rueko` defaults plus F20, no rear-seat screens and the iDrive 6 design (`HMI_ID_VERSION_id6_light`; `id5_plus_plus` is the older design with six small tiles). 1440x540 unless `EVO_SIZE` says otherwise, English, no driver profiles, and Apple's chip there but iAP not used, or BMW's player refuses iPhones |
-| `make-shaders.py`, `shaders.c` | shaders compiled for the car's graphics chip (PowerVR SGX), translated instruction by instruction to GLSL. 1,703 of 1,728 work; the other 25 draw nothing (mostly parking sensors, energy flow, other models). `run.sh` prints them. The instruction patterns come from [Vita3K](https://github.com/Vita3K/Vita3K) |
+| `make-shaders.py`, `shaders.c` | shaders compiled for the car's graphics chip (PowerVR SGX), translated instruction by instruction to GLSL. 1,709 of 1,728 are translated; the other 19 draw nothing (mostly energy flow and other models). `run.sh` prints them. The instruction patterns come from [Vita3K](https://github.com/Vita3K/Vita3K) |
 | `capture.c` | nothing: it counts frames and records one frame step by step into `/mock/frame` when `/mock/capture` exists, for finding wrong shaders |
 | `vehicle.c` | the car's values for apps in the menu (`driving.gear`, `driving.speedActual`, `communication.callStatus0` and `1`, `sensors.PDCStatus`): passes on what `car.py` writes, through BMW's own function. The gears (1 N, 2 R, 3 P, 5 D), the speed and park assist (1 on, 2 off) look as in a real car; the form of the calls is assumed |
 | `folders.c` | listing folders, which fails for 32-bit programs in QEMU |

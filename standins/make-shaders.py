@@ -11,7 +11,7 @@ import sys
 
 TYPES = {2: 'float', 3: 'vec2', 4: 'vec3', 5: 'vec4', 6: 'bool', 7: 'bvec2', 10: 'int', 18: 'mat3', 22: 'mat4', 24: 'sampler2D', 26: 'samplerCube', 30: 'sampler2D'}
 SIZE = {'float': 1, 'vec2': 2, 'vec3': 3, 'vec4': 4, 'bool': 1, 'bvec2': 2, 'int': 1, 'mat3': 9, 'mat4': 16}
-SYMBOL = re.compile(rb'([A-Za-z_][A-Za-z0-9_]*)\0\0([\0\1])(.)([\3-\7])([\0-\3])\0\0(.)\0\0(.)(..)(.)(..)', re.S)
+SYMBOL = re.compile(rb'([A-Za-z_][A-Za-z0-9_]*)\0\0([\0\1])(.)([\3-\7])([\0-\3])\0\0(.)\0[\0\2](.)(..)(.)(..)', re.S)  # \2: an array
 UNIFORM, ATTRIBUTE, OUT, IN = 3, 4, 5, 6
 
 # Which bits of an instruction mean what. Vita3K's file is under the GPL, so it isn't part of this repository
@@ -20,7 +20,7 @@ if not SOURCE.is_file():
     sys.exit('The folder vita3k is empty. Run: git submodule update --init')
 FOUND = {name: text for name, text in re.findall(r'INST\(&V::(\w+), "[^"]*", "([^"]{64})"\)', SOURCE.read_text())}
 PATTERNS = {name: FOUND[{'vnmad32': 'v32nmad', 'vnmad16': 'v16nmad'}.get(name, name)] for name in
-            'vmad2 vnmad32 vnmad16 vmad vdp vdual vcomp vmov vpck vtst vtstmsk vbw sop2 sop2m sop3 smp smlsi limm'.split()}
+            'vmad2 vnmad32 vnmad16 vmad vdp vdual vcomp vmov vpck vtst vtstmsk vbw sop2 sop2m sop3 i16mad smp smlsi limm'.split()}
 FIELDS = {}
 for _name, _text in PATTERNS.items():
     _fields = {}
@@ -127,6 +127,7 @@ class Translator:
         self.program, self.symbols, self.lines, self.count = program, symbols, [], 0
         self.registers, self.internal, self.predicates = {}, {i: ['0.0'] * 4 for i in range(4)}, {}
         self.guards, self.samples, self.steps, self.once = {}, {}, None, False
+        self.index = {}  # index registers: where in an array to read
 
     # ---- values
     def let(self, kind, expression):
@@ -192,6 +193,8 @@ class Translator:
                 if op.num:
                     raise Unknown('number in the instruction read as a colour or float')
                 value = '0.0'
+            elif op.bank in ('indexed1', 'indexed2'):
+                value = self.let('float', self.indexed(op, kind, s))
             else:
                 num, part = self.place(kind, op.num, s)
                 value = self.view(op.bank, num, kind)[part]
@@ -199,6 +202,18 @@ class Translator:
                 value = f'abs({value})'
             result.append(f'(-{value})' if op.neg else value)
         return result
+
+    def indexed(self, op, kind, channel):
+        """One element of an array in registers. The index counts pairs of registers"""
+        index, bank, start = self.index.get(op.bank), 'rops'[op.num >> 5 & 3], op.num & 31
+        if index is None or kind != 'f32':
+            raise Unknown('indexed register')
+        value, n = '0.0', start + channel
+        while (bank, n) in self.registers:
+            n += 2
+        for at in range(n - 2, start + channel - 1, -2):
+            value = f'{index} == {(at - start - channel) // 2} ? {self.view(bank, at, kind)[0]} : {value}'
+        return value
 
     def store(self, op, kind, values, when=None):
         """values: {channel: expression}. All expressions were made before, so the order doesn't matter."""
@@ -253,7 +268,7 @@ class Translator:
         return self.finish(name, num, double, bits)
 
     def source(self, bank, extended, num, double, bits, swizzle=PLAIN, neg=0, absolute=0):
-        name = (['indexed', 'special', 'imm', 'indexed'] if extended else ['r', 'o', 'p', 's'])[bank]
+        name = (['indexed1', 'special', 'imm', 'indexed2'] if extended else ['r', 'o', 'p', 's'])[bank]
         op = self.finish(name, num, double, bits)
         op.swizzle, op.neg, op.absolute = swizzle, neg, absolute
         return op
@@ -451,6 +466,10 @@ class Translator:
     def vpck(self, f):
         kinds = ['u8', None, None, 'u16', 'i16', 'f16', 'f32', 'c10']
         have, want = kinds[f['f']], kinds[f['t']]
+        if (have, want, f['h'], f['a'], f['m']) == ('f32', 'i16', 0, 0, 1):  # a whole number, only seen as an index
+            value = self.load(self.source(f['k'], f['r'], f['q'], True, 7), have, [f['x'] | f['v'] << 1])[0]
+            self.store(self.dest(f['b'], f['d'], f['g'], False, 7), 'u32', {0: f'uint(int({value})) & 0xffffu'}, self.pred(f['p']))
+            return
         if None in (have, want) or 'i16' in (have, want) or 'u16' in (have, want) or f['a']:
             raise Unknown('conversion')
         dest = self.dest(f['b'], f['d'], f['g'], False, 7)
@@ -479,6 +498,16 @@ class Translator:
         if want == 'u8' and have != 'u8':
             values = [f'clamp({v}, 0.0, 1.0)' for v in values]
         self.store(dest, want, dict(zip(channels, values)), self.pred(f['p']))
+
+    def i16mad(self, f):
+        dest = self.dest(f['i'], f['d'], f['u'], False, 7)
+        if dest.bank != 'index' or dest.num not in (1, 2) or f['m'] != 2 or any(f[k] for k in 'pareltgh') or f['f'] > 1 or f['o'] > 1:
+            raise Unknown('16-bit operation')
+        a = self.whole(self.finish('r', f['v'], False, 7))
+        b, c = self.source(f['j'], f['c'], f['w'], False, 7), self.source(f['q'], f['k'], f['x'], False, 7)
+        if (b.bank, c.bank) != ('imm', 'imm'):
+            raise Unknown('16-bit operation')
+        self.index[f'indexed{dest.num}'] = self.let('int', f'(int({a} << 16u) >> 16) * {b.num} + {c.num}')
 
     def compare(self, f, op_name, channels, a, b):
         """One true/false per channel."""
@@ -637,7 +666,7 @@ class Translator:
         if block[27] >> 11 == 0b11100:  # coordinates from registers
             word = sum(v << 16 * i for i, v in enumerate(block[24:28]))
             f = {k: sum((word >> b & 1) << len(at) - 1 - i for i, b in enumerate(at)) for k, at in FIELDS['smp'][2].items()}
-            kind = 'f16' if f['a'] == 1 else 'f32'
+            kind = ('f32', 'f16', 'c10')[f['g']]
             where = self.finish(('os' if f['r'] else 'rp')[f['k']], f['q'], True, 8)
             coords = self.load(where, kind, range(size))
             if f['l']:
@@ -690,11 +719,34 @@ class Translator:
             return f'float({value})' if kind in ('bool', 'bvec2', 'int') else value
         return number(self.program['numbers'][index]) if index < len(self.program['numbers']) else '0.0'
 
+    @staticmethod
+    def without_calls(blocks):
+        """Puts the code of a subroutine wherever it is called"""
+        ends = [i for i, (kind, block) in enumerate(blocks) if kind == 'branch' and block[2] & 0xc0 == 0x80]
+        if not ends:
+            return blocks
+        called = {block[4] for kind, block in blocks if kind == 'branch' and block[2] & 0x200}
+        start = next(i for i, (kind, block) in enumerate(blocks) if kind == 'label' and block[0] in called)
+        routine = blocks[start + 1:ends[0]]
+        if len(ends) > 1 or len(called) > 1 or any(kind != 'code' for kind, _ in routine) or any(block[3] >> 8 & 7 for kind, block in blocks if kind == 'branch' and block[2] & 0x280):
+            raise Unknown('subroutine')
+        result = []
+        for kind, block in blocks[:start] + blocks[ends[0] + 1:]:
+            result += routine if kind == 'branch' and block[2] & 0x200 else [(kind, block)]
+        return result
+
     def body(self):
         p, base = self.program, self.program['base']
         for kind, *rest in p['constants']:
             if kind == 5:
-                self.registers['s', base + rest[2]] = ('u8', ['1.0'] * 4)
+                low, high, num, _ = rest  # 32 bits: white, a number, or something packed, which would be lost as a number
+                value = low | high << 16
+                if value == 0xffffffff:
+                    self.registers['s', base + num] = ('u8', ['1.0'] * 4)
+                elif value and not value >> 23 & 0xff:
+                    self.registers['s', base + num] = ('u32', [f'{value}u'])
+                else:
+                    self.registers['s', base + num] = ('f32', [number(struct.unpack('<f', struct.pack('<I', value))[0])])
             elif kind == 3:
                 index, skip, num, shift = rest
                 if not skip:
@@ -721,9 +773,9 @@ class Translator:
             elif source not in (0, 12):  # 12 only keeps a register free for the result
                 raise Unknown(f'input {source}')
             num += width
-        for kind, block in p['blocks']:
+        for kind, block in self.without_calls(p['blocks']):
             if kind == 'label':
-                self.once = block[0] == 3  # code that runs once on the constants, before all vertices or pixels
+                self.once = block[0] == p['blocks'][0][1][0]  # code that runs once on the constants, before all vertices or pixels
                 self.guards.pop(block[0], None)
             elif kind == 'branch':
                 pred = self.pred(block[3] >> 8 & 7)
