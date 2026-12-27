@@ -112,7 +112,7 @@ def ssh_command():
     else:
         options.append('BatchMode=yes')
     if MAC:
-        options.append('ProxyCommand=nc -G 10 -b %s %%h %%p' % cable())
+        options.append('ProxyCommand=' + (os.environ.get('CAR_PROXY') or 'nc -G 10 -b %s %%h %%p' % cable()))
     command = [SSH_DIR + 'ssh', '-T', '-F', 'NUL' if WINDOWS else '/dev/null']
     for option in options:
         command += ['-o', option]
