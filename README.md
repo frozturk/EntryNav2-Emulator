@@ -28,7 +28,7 @@ There is no installer yet. So far this has run on one PC, with the software of o
 
 ## Copy the files from the car
 
-Connect to the car once with `ssh`, so Windows knows its key. The login can be in a file `.env` one folder above this one, with `USERNAME=` and `PASSWORD=`. Then park, switch the ignition on, connect the cable, and:
+Connect to the car once with `ssh`, so the computer knows its key (on a Mac, `en5` being the cable's port in `ifconfig`: `ssh -o ProxyCommand='nc -b en5 %h %p' root@169.254.1.0`). The login can be in a file `.env` one folder above this one, with `USERNAME=` and `PASSWORD=`. Then park, switch the ignition on, connect the cable, and:
 
     python -B copy_from_car.py plan
     python -B copy_from_car.py copy

@@ -21,7 +21,8 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 HOST = '169.254.1.0'
-SSH_DIR = Path(r'C:\Windows\System32\OpenSSH')
+WINDOWS, MAC = os.name == 'nt', sys.platform == 'darwin'
+SSH_DIR = 'C:\\Windows\\System32\\OpenSSH\\' if WINDOWS else ''
 ENV_FILE = HERE.parent / '.env'
 KNOWN = Path.home() / '.ssh' / 'known_hosts'
 ROOTS = ['/bin', '/sbin', '/lib', '/usr', '/etc', '/opt']
@@ -82,25 +83,37 @@ def login():
     return values.get('USERNAME') or 'root', values.get('PASSWORD')
 
 
+def cable():
+    name = None
+    for line in subprocess.run(['ifconfig'], capture_output=True, text=True).stdout.splitlines():
+        if not line[:1].isspace():
+            name = line.split(':')[0]
+        elif line.split()[:1] == ['inet'] and line.split()[1].startswith('169.254.'):
+            return name
+    sys.exit('No connection over the cable. Check the cable and the ignition, then wait a few seconds.')
+
+
 def ssh_command():
     if not KNOWN.is_file():
         sys.exit('No trusted host key for the car. Connect to it once with ssh first.')
-    found = subprocess.run([str(SSH_DIR / 'ssh-keygen.exe'), '-F', HOST, '-f', str(KNOWN), '-l'],
+    found = subprocess.run([SSH_DIR + 'ssh-keygen', '-F', HOST, '-f', str(KNOWN), '-l'],
                            capture_output=True).stdout
     if b'SHA256:' not in found:
         sys.exit('No trusted host key for the car. Connect to it once with ssh first.')
-    options = ['UserKnownHostsFile=' + str(KNOWN), 'StrictHostKeyChecking=yes', 'UpdateHostKeys=no',
+    options = ['UserKnownHostsFile=' + str(KNOWN), 'StrictHostKeyChecking=yes', 'UpdateHostKeys=no', 'LogLevel=ERROR',
                'IdentitiesOnly=yes', 'IdentityFile=~/.ssh/bmw_entrynav2_ecdsa', 'ConnectTimeout=10',
                'ServerAliveInterval=10', 'ServerAliveCountMax=3', 'NumberOfPasswordPrompts=1',
                'PreferredAuthentications=publickey,password']
     user, password = login()
     if password:
-        # ssh runs askpass.cmd when it needs the password, so it is never part of a command line.
-        os.environ.update(SSH_ASKPASS=str(HERE / 'askpass.cmd'), SSH_ASKPASS_REQUIRE='force',
+        # ssh runs askpass when it needs the password, so it is never part of a command line.
+        os.environ.update(SSH_ASKPASS=str(HERE / ('askpass.cmd' if WINDOWS else 'askpass.sh')), SSH_ASKPASS_REQUIRE='force',
                           DISPLAY='none', COPY_PYTHON=sys.executable)
     else:
         options.append('BatchMode=yes')
-    command = [str(SSH_DIR / 'ssh.exe'), '-T', '-F', 'NUL']
+    if MAC:
+        options.append('ProxyCommand=nc -G 10 -b %s %%h %%p' % cable())
+    command = [SSH_DIR + 'ssh', '-T', '-F', 'NUL' if WINDOWS else '/dev/null']
     for option in options:
         command += ['-o', option]
     return command + [user + '@' + HOST]
