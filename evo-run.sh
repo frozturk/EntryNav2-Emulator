@@ -50,7 +50,12 @@ if [ -n "${EVO_SCREEN:-}" ]; then
   chmod 700 "$R/run/system/0"
   printf "[core]\nidle-time=0\nmodules=%s\n" "${EVO_MODULES:-}" > "$R/run/weston.ini"
   # EVO_WINDOW=1: a window on the PC (through WSLg) instead of an invisible screen; closing it ends the run
-  if [ -n "${EVO_WINDOW:-}" ]; then SCREEN="--backend=wayland --display=/mnt/wslg/runtime-dir/wayland-0"; else SCREEN=--backend=headless; fi
+  if [ -n "${EVO_WINDOW:-}" ]; then SCREEN="--backend=wayland --display=/mnt/wslg/runtime-dir/wayland-0"
+  elif [ -n "${EVO_X:-}" ]; then
+    SCREEN=--backend=x11; export DISPLAY=:5; rm -f /home/cpbuild/evo-shots/vnc
+    Xvnc :5 -geometry $SIZE -depth 24 -rfbport -1 -rfbunixpath /home/cpbuild/evo-shots/vnc -SecurityTypes None -AlwaysShared > /tmp/xvnc.log 2>&1 &
+    sleep 1
+  else SCREEN=--backend=headless; fi
   (EVO_KEYS=/home/cpbuild/evo-shots/keys EVO_WINDOWS="$R/run/windows" XDG_RUNTIME_DIR="$R/run/system/0" weston --config="$R/run/weston.ini" $SCREEN --renderer=pixman \
     --width=${SIZE%x*} --height=${SIZE#*x} --socket=wayland-0 --debug --shell="$EVO_SCREEN" > "$R/run/weston.log" 2>&1; touch "$R/run/screen-closed") &
   for i in 1 2 3 4 5 6 7 8 9 10; do [ -S "$R/run/system/0/wayland-0" ] && break; sleep 0.3; done
@@ -64,10 +69,14 @@ fi
 # the PC graphics card: ARM programs have no driver for it, so they send their drawing commands to a helper on the PC side.
 # EVO_GPU=0 draws with the processor instead, which is much slower
 DRAW=llvmpipe
-if [ "${EVO_GPU:-1}" != 0 ] && [ -e /dev/dxg ] && command -v virgl_test_server > /dev/null; then
-  export LD_LIBRARY_PATH=/usr/lib/wsl/lib; CARD=; GPU=/home/cpbuild/evo-build/gpu # shaders prepared for the card are kept there, see pipelines.cpp
-  [ -x /usr/lib/wsl/lib/nvidia-smi ] && /usr/lib/wsl/lib/nvidia-smi -L > /dev/null 2>&1 && CARD=NVIDIA
-  LD_LIBRARY_PATH=$GPU:$LD_LIBRARY_PATH EVO_PIPELINES=$GPU/pipelines GALLIUM_DRIVER=d3d12 MESA_D3D12_DEFAULT_ADAPTER_NAME=$CARD virgl_test_server --use-egl-surfaceless --use-gles --socket-path "$R/tmp/.virgl_test" > /home/cpbuild/evo-shots/gpu.log 2>&1 &
+if [ "${EVO_GPU:-1}" != 0 ] && command -v virgl_test_server > /dev/null; then
+  if [ -e /dev/dxg ]; then
+    export LD_LIBRARY_PATH=/usr/lib/wsl/lib; CARD=; GPU=/home/cpbuild/evo-build/gpu # shaders prepared for the card are kept there, see pipelines.cpp
+    [ -x /usr/lib/wsl/lib/nvidia-smi ] && /usr/lib/wsl/lib/nvidia-smi -L > /dev/null 2>&1 && CARD=NVIDIA
+    LD_LIBRARY_PATH=$GPU:$LD_LIBRARY_PATH EVO_PIPELINES=$GPU/pipelines GALLIUM_DRIVER=d3d12 MESA_D3D12_DEFAULT_ADAPTER_NAME=$CARD virgl_test_server --use-egl-surfaceless --use-gles --socket-path "$R/tmp/.virgl_test" > /home/cpbuild/evo-shots/gpu.log 2>&1 &
+  else
+    GALLIUM_DRIVER=llvmpipe LIBGL_ALWAYS_SOFTWARE=1 virgl_test_server --use-egl-surfaceless --use-gles --socket-path "$R/tmp/.virgl_test" > /home/cpbuild/evo-shots/gpu.log 2>&1 &
+  fi
   for i in 1 2 3 4 5 6 7 8 9 10; do [ -S "$R/tmp/.virgl_test" ] && DRAW=virpipe && break; sleep 0.2; done; unset LD_LIBRARY_PATH
 fi
 echo "drawing with $DRAW"
