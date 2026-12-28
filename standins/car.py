@@ -41,6 +41,8 @@ ADDED = {int(word.split('=')[0], 16) for word in os.environ.get('EVO_SOURCES', '
 CONTROLLER, KNOB, BUTTONS = (0xe5, 0x03), 0xc46, 0xc47
 TILTS = {'up': 1, 'right': 4, 'down': 7, 'left': 10}
 RELEASE_AFTER = 0.15
+WHEEL = {'tel': 0x400, 'voice': 0x512}
+PHONE = {(0x54, 0x00), (0x50, 0x02)} if os.environ.get('EVO_BT', '0') == '0' else set()
 # the car's own values for apps in iDrive's menu; vehicle.c passes them on. The gears, the speed and PDCStatus (1: park assist on, 2: off) are what a real car sends; the calls are not checked.
 # The temperatures and the engine speed are written as other projects saw them in a car; ours has not confirmed them
 GEARS = {'N': 1, 'R': 2, 'P': 3, 'D': 5}
@@ -129,7 +131,7 @@ def status(block, instance, function, data):
 
 class Car:
     def __init__(self, client):
-        self.client, self.buffer, self.blocks = client, b'', {(b, i) for b, i, _ in STATE} | {CONTROLLER, OWN, PARKING, CLUSTER}
+        self.client, self.buffer, self.blocks = client, b'', {(b, i) for b, i, _ in STATE} | {CONTROLLER, OWN, PARKING, CLUSTER} | PHONE
         self.offered = set()  # what BMW's own programs here offer, such as Bluetooth
         self.sequence, self.position = 0, 0x4000
         self.playing, self.over = None, []  # the connection that plays, and those that lie over it; only the last one is heard
@@ -152,7 +154,8 @@ class Car:
     def press(self, words):
         """turn N, push, up, down, left, right, button 1-7 (with hold or let before it: only down or up), off (the car switches off: programs save),
         gear P, R, N or D, speed KMH, engine COOLANT OIL, outside CELSIUS, revs N, call on, off or switch, parking on or off (park assist),
-        behind or ahead CENTIMETRES or off (parking sensors), or say BLOCK INSTANCE FUNCTION DATA (hex)"""
+        behind or ahead CENTIMETRES or off (parking sensors), tel or voice (the wheel's keys, hold or let before it),
+        radio, othercall on or off, voicecontrol listens or speaks on or off (the car takes the sound), or say BLOCK INSTANCE FUNCTION DATA (hex)"""
         words = iter(words)
         for word in words:
             release, how = None, word if word in ('hold', 'let') else None
@@ -187,8 +190,35 @@ class Car:
                 answer = self.knob()
             elif word == 'off':
                 answer = b''.join(status(*b, 1, b'') for b in sorted(self.blocks) if b[0] == POWER)
+            elif word == 'radio':
+                self.client.sendall(message(0x24, 0x70, 0xce5, START_RESULT_ACK, bytes.fromhex('a601a500000100')))
+                self.stop(self.playing)
+                self.playing = 1
+                answer = self.table()
+            elif word == 'othercall':
+                if next(words) == 'on':
+                    self.client.sendall(message(0x24, 0x70, 0xce5, START_RESULT_ACK, bytes.fromhex('a601a500009306')))
+                    self.lie_over(0x093)
+                else:
+                    self.stop(0x093, there=False)
+                answer = self.table()
+            elif word == 'voicecontrol':
+                kind, on = next(words), next(words) == 'on'
+                conn = 0x081 if kind == 'listens' else 0x082
+                if on:
+                    self.client.sendall(message(0x24, 0x70, 0xce5, START_RESULT_ACK, bytes.fromhex('a601a50000%02x%02x' % (conn, 4 if kind == 'listens' else 5))))
+                    self.lie_over(conn)
+                else:
+                    self.stop(conn, there=False)
+                answer = self.table()
             elif word == 'say':
                 answer = status(*(int(next(words), 16) for _ in range(3)), bytes.fromhex(next(words)))
+            elif word in WHEEL:
+                self.client.sendall(status(0x15, 0x02, WHEEL[word], bytes([how != 'let'])))
+                if not how:
+                    time.sleep(RELEASE_AFTER)
+                    self.client.sendall(status(0x15, 0x02, WHEEL[word], b'\0'))
+                continue
             else:
                 what, state = (int(next(words)), self.buttons) if word == 'button' else (word, self.knob)
                 if what not in TILTS and what != 'push' and what not in range(1, 8):
