@@ -24,7 +24,7 @@ BMW's own iDrive software, running on a Windows PC. Not a copy of the design: th
 - The other tools: run `standins/get-tools.sh` as root in that distribution
 - The reference to Vita3K, for the shaders: `git submodule update --init` in this folder (about 20 MB)
 
-There is no installer yet. So far this has run on one PC, with the software of one car (F20, `201806271558`). Other versions may need changes.
+There is no installer yet. So far this has run on one PC and one Mac, with the software of one car (F20, `201806271558`). Other versions may need changes.
 
 ## Copy the files from the car
 
@@ -121,7 +121,9 @@ What we found out about BMW's messages is in [NOTES.md](NOTES.md).
 
 ## How it works
 
-For tests without a window: `standins/run.sh` runs 45 seconds on an invisible screen (`EVO_SECONDS` sets how long, `EVO_SIZE=800x480` gives the small screen). `standins/press.py turn 1 push` presses keys from a script; `hold push` and `let push` press and let go; `gear R`, `speed 30`, `call on` and `parking on` (park assist) change what the car says, `behind 60` and `ahead 60` how many centimetres the parking sensors see (`off`: nothing), `engine 92 104`, `outside 7` and `revs 950` the coolant, oil and outside temperature and the engine speed. `standins/replay.py RECORDING 30` plays these from a car's recording, here 30 times faster. Pictures and the car's messages (`car.log`) land in `/home/cpbuild/evo-shots`, iDrive's log in `/home/cpbuild/evo-root/evo-out.log`. Only one emulator runs at a time.
+For tests without a window: `standins/run.sh` runs 45 seconds on an invisible screen (`EVO_SECONDS` sets how long, `EVO_SIZE=800x480` gives the small screen). `standins/press.py turn 1 push` presses keys from a script; `hold push` and `let push` press and let go; `gear R`, `speed 30`, `call on` and `parking on` (park assist) change what the car says, `behind 60` and `ahead 60` how many centimetres the parking sensors see (`off`: nothing), `engine 92 104`, `outside 7` and `revs 950` the coolant, oil and outside temperature and the engine speed. `key stop`, `key off`, `key on` and `key start` turn the engine and the ignition off and on, step by step as a car sent it. `tel` and `voice` are the keys on the wheel (`hold tel`, `let tel`); with `radio`, `othercall on` and `voicecontrol listens on` the car takes the sound. `standins/replay.py RECORDING 30` plays these from a car's recording, here 30 times faster. Pictures and the car's messages (`car.log`) land in `/home/cpbuild/evo-shots`, iDrive's log in `/home/cpbuild/evo-root/evo-out.log`. Only one emulator runs at a time.
+
+On a Mac it runs in Docker, in an Ubuntu 24.04 container started with `--privileged` that has the same tools; mount the folder that holds this repository, and keep `/home/cpbuild/evo-root` in a volume. The processor draws there. `EVO_X=1` shows the screen through VNC, on the socket `/home/cpbuild/evo-shots/vnc` (needs `tigervnc-standalone-server`). Bluetooth isn't there, and there is no ready image yet.
 
 It draws on the PC's graphics card (NVIDIA if there is one): ARM programs have no driver for it, so they send their drawing commands to `virgl_test_server` on the PC side. About 40 pictures a second while moving, against 1 to 3 with the processor. `EVO_GPU=0` uses the processor. `FRAMES` in iDrive's log counts the pictures of each second.
 

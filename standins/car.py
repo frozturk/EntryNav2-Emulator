@@ -47,7 +47,11 @@ PHONE = {(0x54, 0x00), (0x50, 0x02)} if os.environ.get('EVO_BT', '0') == '0' els
 # The temperatures and the engine speed are written as other projects saw them in a car; ours has not confirmed them
 GEARS = {'N': 1, 'R': 2, 'P': 3, 'D': 5}
 VEHICLE = {'driving.gear': 3, 'driving.speedActual': 0, 'communication.callStatus0': 0, 'communication.callStatus1': 0, 'sensors.PDCStatus': 2,
-           'engine.temperature': '{"temperature":{"engine":50,"oil":38}}', 'sensors.temperatureExterior': 7.0, 'engine.RPMSpeed': 0}
+           'engine.temperature': '{"temperature":{"engine":50,"oil":38}}', 'sensors.temperatureExterior': 7.0, 'engine.RPMSpeed': 0, 'engine.status': 0,
+           'driving.keyPosition': ''}
+KEY = {'on': ((9, 2, 13, 0), (10, 5, 13, 0)), 'start': ((12, 9, 13, 0), (13, 11, 13, 1), (12, 5, 13, 2), (10, 5, 13, 2), (10, 7, 13, 2)),
+       'stop': ((9, 4, 13, 2), (8, 4, 13, 2), (8, 2, 13, 0)), 'off': ((7, 2, 13, 0), (7, 2, 12, 0), (6, 2, 12, 0))}
+KEY_STEP, IDLE = 0.2, 800
 # The same for iDrive itself: what a real car (1 series, F20) answers while it stands in P. Without the ignition key iDrive waits 5 seconds
 # at its start. The chassis number and the mileage are made up; what has no name here is not known
 OWN = (0x05, 0x00)
@@ -85,13 +89,19 @@ def clock():
     return struct.pack('>HBBBBBBBH', 0, 3 if now.tm_isdst else 1, now.tm_hour, now.tm_min, now.tm_sec, now.tm_mday, now.tm_wday + 1, now.tm_mon, now.tm_year)
 
 
+ignition = [10, 5, 13]
+
+
 def follow_vehicle():
     """Put VEHICLE into the values for iDrive; returns those that have changed"""
     speed, revs = VEHICLE['driving.speedActual'], VEHICLE['engine.RPMSpeed']
     heat = json.loads(VEHICLE['engine.temperature'])['temperature']
     before = dict(CAR_VALUES)
+    if ignition[0] == 10 and VEHICLE['engine.status'] in (0, 2):
+        ignition[1] = 8 if speed else 7 if revs else 5  # ignition on; driving, engine running, engine off
+    VEHICLE['driving.keyPosition'] = '{"keyPosition":{"terminalStatus":%d,"vehicleConditionStatus":%d,"terminalStatus30b":%d}}' % tuple(ignition)
     CAR_VALUES.update({(*OWN, function): data for function, data in {
-        IGNITION: bytes([10, 8 if speed else 7 if revs else 5, 13]),  # ignition on; driving, engine running, engine off
+        IGNITION: bytes(ignition),
         GEAR: bytes([VEHICLE['driving.gear']]), SPEED: struct.pack('>H', speed * 64), REVS: struct.pack('>H', revs * 4),
         HEAT: bytes([heat['engine'] + 48, heat['oil'] + 48])}.items()})
     if VEHICLE['driving.gear'] == GEARS['R']:
@@ -151,10 +161,15 @@ class Car:
         STATE[(*CONTROLLER, BUTTONS)] = bytes(int(n in self.held) for n in range(1, 8))
         return status(*CONTROLLER, BUTTONS, STATE[(*CONTROLLER, BUTTONS)])
 
+    def tell_change(self):
+        changed = follow_vehicle()
+        tell_vehicle()
+        self.client.sendall(b''.join(status(*name, CAR_VALUES[name]) for name in changed))
+
     def press(self, words):
         """turn N, push, up, down, left, right, button 1-7 (with hold or let before it: only down or up), off (the car switches off: programs save),
         gear P, R, N or D, speed KMH, engine COOLANT OIL, outside CELSIUS, revs N, call on, off or switch, parking on or off (park assist),
-        behind or ahead CENTIMETRES or off (parking sensors), tel or voice (the wheel's keys, hold or let before it),
+        behind or ahead CENTIMETRES or off (parking sensors), key stop, off, on or start (the engine and the ignition), tel or voice (the wheel's keys, hold or let before it),
         radio, othercall on or off, voicecontrol listens or speaks on or off (the car takes the sound), or say BLOCK INSTANCE FUNCTION DATA (hex)"""
         words = iter(words)
         for word in words:
@@ -177,8 +192,14 @@ class Car:
                     VEHICLE['communication.callStatus0'] = {'on': 1, 'off': 0, 'switch': 1 - VEHICLE['communication.callStatus0']}[value]
                 else:
                     VEHICLE['sensors.PDCStatus'] = {'on': 1, 'off': 2}[value]
-                tell_vehicle()
-                self.client.sendall(b''.join(status(*key, CAR_VALUES[key]) for key in follow_vehicle()))
+                self.tell_change()
+                continue
+            if word == 'key':
+                turned = next(words)
+                for *ignition[:], VEHICLE['engine.status'] in KEY[turned]:
+                    VEHICLE['engine.RPMSpeed'] = IDLE if ignition[1] == 7 else 0
+                    self.tell_change()
+                    time.sleep(KEY_STEP)
                 continue
             if word in DISTANCES:
                 key = (*PARKING, DISTANCES[word])
@@ -397,7 +418,7 @@ class Car:
 
 
 folder.mkdir(parents=True, exist_ok=True)
-tell_vehicle(), follow_vehicle()
+follow_vehicle(), tell_vehicle()
 poll = selectors.DefaultSelector()
 for name in ('IMC_Vmost_socket', 'IMC_Vmost_socket_high'):
     path = folder / name
