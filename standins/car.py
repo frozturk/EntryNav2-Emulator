@@ -27,12 +27,12 @@ STATE = {
 # sound: iDrive asks the connection master to connect a source to the speakers; that one tells the source's program to get a
 # sound line, which it asks the stream manager for, and then to play
 CONNECTIONS, BUILD, REMOVE, TABLE, HEARD, PLAYING = (0x03, 0x00), 0x053, 0x054, 0xc03, 0xc35, 2
-KINDS = {0x081: 4, 0x082: 5, 0x093: 6, 0x317: 6, 0x31a: 3}
+KINDS = {0x081: 4, 0x082: 5, 0x093: 6, 0x317: 6, 0x318: 6, 0x319: 4, 0x31a: 3}
 STREAMS, GET_LINE, GIVE_LINE_BACK = (0xf3, 0x08), 0x200, 0x201
 ALLOCATE, DEALLOCATE, ACTIVITY, OFF, PAUSE, ON = 0x101, 0x102, 0x103, 0, 1, 2
 SOURCES = {0x0c7: (0x24, 0x0e, 1)}  # connection -> block, instance, number of the source: Bluetooth music
 # an add-on's own sources: EVO_SOURCES="315=24.70.1 317=50.04.1+" (hex); + lies over what plays, which is paused until it ends
-OVER = {0x093}  # a phone rings: iDrive plays that itself
+OVER = {0x081, 0x082, 0x093}  # a phone rings: iDrive plays that itself
 for word in os.environ.get('EVO_SOURCES', '').split():
     connection, source = word.rstrip('+').split('=')
     SOURCES[int(connection, 16)] = tuple(int(n, 16) for n in source.split('.'))
@@ -325,6 +325,8 @@ class Car:
         if connection not in self.over:
             self.tell_heard(PAUSE)
             self.over.append(connection)
+            for other in [c for c in self.over[:-1] if c in KINDS and KINDS[c] == KINDS.get(connection)]:
+                self.stop(other, there=other in SOURCES)
 
     def stop(self, connection, there=True):
         """there: its program still runs and has to hear about it"""
