@@ -37,6 +37,7 @@ for word in os.environ.get('EVO_SOURCES', '').split():
     if word.endswith('+'):
         OVER.add(int(connection, 16))
 ADDED = {int(word.split('=')[0], 16) for word in os.environ.get('EVO_SOURCES', '').split()}
+REFUSED = [int(word, 16) for word in os.environ.get('EVO_REFUSE', '').split()]  # EVO_REFUSE="318 319": each of these is refused once
 # the iDrive controller: block, instance, functions
 CONTROLLER, KNOB, BUTTONS = (0xe5, 0x03), 0xc46, 0xc47
 TILTS = {'up': 1, 'right': 4, 'down': 7, 'left': 10}
@@ -344,6 +345,10 @@ class Car:
             if function == REMOVE:
                 if connection == self.playing or connection in self.over:
                     self.stop(connection)
+            elif connection in REFUSED:
+                REFUSED.remove(connection)
+                self.refuse(data)
+                return True
             elif connection in SOURCES and SOURCES[connection][:2] in self.offered:
                 if connection in self.asked:
                     self.asked[connection].append(data[:4])
