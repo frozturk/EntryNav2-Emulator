@@ -90,6 +90,10 @@ def clock():
 
 
 ignition = [10, 5, 13]
+POWER_MODES = {'on': {(0xd1, 0x02, 0x430): b'\x03', (0xd1, 0x02, 0x434): bytes([99])}, 'off': {(0xd1, 0x02, 0x430): b'\x02', (0xd1, 0x02, 0x434): b'\x02'}}
+if os.environ.get('EVO_IGNITION') == 'off':
+    ignition[:] = KEY['off'][-1][:3]
+    STATE.update(POWER_MODES['off'])
 
 
 def follow_vehicle():
@@ -196,6 +200,8 @@ class Car:
                 continue
             if word == 'key':
                 turned = next(words)
+                STATE.update(POWER_MODES.get(turned, {}))
+                self.client.sendall(b''.join(status(*key, STATE[key]) for key in POWER_MODES.get(turned, {})))
                 for *ignition[:], VEHICLE['engine.status'] in KEY[turned]:
                     VEHICLE['engine.RPMSpeed'] = IDLE if ignition[1] == 7 else 0
                     self.tell_change()
