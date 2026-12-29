@@ -26,7 +26,8 @@ STATE = {
 }
 # sound: iDrive asks the connection master to connect a source to the speakers; that one tells the source's program to get a
 # sound line, which it asks the stream manager for, and then to play
-CONNECTIONS, BUILD, REMOVE, TABLE, PLAYING = (0x03, 0x00), 0x053, 0x054, 0xc03, 2
+CONNECTIONS, BUILD, REMOVE, TABLE, HEARD, PLAYING = (0x03, 0x00), 0x053, 0x054, 0xc03, 0xc35, 2
+KINDS = {0x081: 4, 0x082: 5, 0x093: 6, 0x317: 6, 0x31a: 3}
 STREAMS, GET_LINE, GIVE_LINE_BACK = (0xf3, 0x08), 0x200, 0x201
 ALLOCATE, DEALLOCATE, ACTIVITY, OFF, PAUSE, ON = 0x101, 0x102, 0x103, 0, 1, 2
 SOURCES = {0x0c7: (0x24, 0x0e, 1)}  # connection -> block, instance, number of the source: Bluetooth music
@@ -272,6 +273,7 @@ class Car:
 
     def table(self):
         STATE[(*CONNECTIONS, TABLE)] = bytes(2) + b''.join(struct.pack('>HB', c, PLAYING) for c in (self.playing, *self.over) if c)
+        STATE[(*CONNECTIONS, HEARD)] = bytes(1) + bytes(KINDS.get(c, 0) for c in (self.playing, *self.over) if c)
         return status(*CONNECTIONS, TABLE, STATE[(*CONNECTIONS, TABLE)])
 
     def tell_source(self, connection, function, *activity):
