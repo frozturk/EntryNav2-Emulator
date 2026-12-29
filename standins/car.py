@@ -21,6 +21,7 @@ STATE = {
     (0xd1, 0x02, 0x430): b'\x03',  # power mode: full on, user on
     (0xd1, 0x02, 0x434): bytes([99]),  # power mode in detail: full on, user on
     (0xd1, 0x02, 0x432): b'\x01',  # early video: stopped
+    (0x20, 0x00, 0xc08): bytes([0, 0, 33, 0, 100]),  # volume, its lowest and its highest value: a car says them to whoever asks
     (0x22, 0x02, 0x005): bytes(2),  # amplifier: the list of what is out of order, empty. Without it iDrive shows "No warning tones"
 }
 # sound: iDrive asks the connection master to connect a source to the speakers; that one tells the source's program to get a
