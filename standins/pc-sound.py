@@ -5,7 +5,9 @@ import socket
 import subprocess
 import sys
 import threading
+import time
 
+SPEAKERS = pathlib.Path('/mnt/wslg/PulseServer')
 path, log = pathlib.Path(sys.argv[1]), open(sys.argv[2], 'w', buffering=1)
 
 
@@ -18,7 +20,12 @@ def play(connection):
         line += byte
     rate, channels, latency, name = line.decode().split()
     print('playing', name, rate, 'Hz', channels, 'channels', file=log)
-    code = subprocess.run(['pacat', '--server=unix:/mnt/wslg/PulseServer', '--raw', '--format=s16le', f'--rate={rate}',
+    if not SPEAKERS.exists():
+        while data := connection.recv(4096):
+            time.sleep(len(data) / (int(rate) * int(channels) * 2))
+        print('stopped', name, 'no speakers here', file=log)
+        return connection.close()
+    code = subprocess.run(['pacat', f'--server=unix:{SPEAKERS}', '--raw', '--format=s16le', f'--rate={rate}',
                            f'--channels={channels}', f'--latency-msec={latency}', f'--stream-name={name}'],
                           stdin=connection, stderr=log).returncode
     print('stopped', name, code, file=log)

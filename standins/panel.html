@@ -24,6 +24,10 @@
   #push:active, #push.down { background: var(--ring) }
   h2 { font-size: 13px; font-weight: 600; margin: 0 0 8px; color: #b3b6b8 }
   p { margin: 8px 0 0; color: #b3b6b8; font-size: 13px }
+  #screen { display: none; background: #000 }
+  .view #screen { display: block; position: sticky; top: 0; width: 100%; height: 100vh }
+  .view { grid-template-columns: 340px minmax(0, 1fr) }
+  @media (max-width: 800px) { .view { grid-template-columns: 1fr } .view #screen { order: -1; height: 60vw; z-index: 1 } }
 </style>
 <main>
   <div id="state" role="status">Looking for iDrive…</div>
@@ -40,12 +44,13 @@
   <section><h2>Phone</h2>
     <div class="row"><button data-phone="ring">Call me</button><button data-phone="answer">Answer</button><button data-phone="hangup">Hang up</button></div>
     <div class="row" style="margin-top:8px"><button data-phone="leave">Bluetooth off</button><button data-phone="connect">Bluetooth on</button></div>
-    <p id="nophone" hidden>There is no pretend phone in this run. Start it with "iDrive with pretend phone.cmd".</p></section>
+    <p id="nophone" hidden>There is no pretend phone in this run. Start it with "iDrive with pretend phone.cmd" (Windows) or ./emulator.sh start phone (Mac, Linux).</p></section>
   <section><h2>Gear</h2>
     <div class="row"><button data-car="gear P speed 0">P</button><button data-car="gear R speed 0">R</button><button data-car="gear N speed 0">N</button><button data-car="gear D speed 50">D, 50 km/h</button></div>
-    <div class="row"><button data-car="behind off">Nothing behind</button><button data-car="behind 120">120 cm</button><button data-car="behind 60">60 cm</button><button data-car="behind 25">25 cm</button></div></section>
+    <div class="row" style="margin-top:8px"><button data-car="behind off">Nothing behind</button><button data-car="behind 120">120 cm</button><button data-car="behind 60">60 cm</button><button data-car="behind 25">25 cm</button></div></section>
   <p>Hold a button for a long press. The mouse wheel over the round controller turns it.</p>
 </main>
+<div id="screen"></div>
 <script>
   // one after the other, so a release never overtakes its press
   let queue = Promise.resolve();
@@ -78,5 +83,20 @@
   document.oncontextmenu = e => e.preventDefault();
   const look = () => fetch('/state').then(r => r.json()).then(show, () => show(null));
   look(); setInterval(look, 1000);
+</script>
+<script type="module">
+  const screen = document.getElementById('screen');
+  if ((await fetch('/state').then(r => r.json())).screen) {
+    const { default: RFB } = await import('/core/rfb.js');
+    document.body.classList.add('view');
+    const connect = () => {
+      const view = new RFB(screen, 'ws://localhost:6080');
+      view.scaleViewport = true;
+      view.background = '#16181b';
+      view.addEventListener('connect', () => view.focus());
+      view.addEventListener('disconnect', () => setTimeout(connect, 2000));
+    };
+    connect();
+  }
 </script>
 </html>

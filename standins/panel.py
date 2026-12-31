@@ -1,5 +1,6 @@
 """A window with the car's buttons for the running emulator: serves panel.html to this PC only and passes presses on.
-As root in WSL: python3 panel.py [PORT]. "Buttons.cmd" starts it and opens the window."""
+As root in WSL: python3 panel.py [PORT [ADDRESS]]. "Buttons.cmd" starts it and opens the window. In Docker the page also shows
+iDrive's screen: emulator.sh."""
 import json
 import os
 import re
@@ -10,6 +11,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 PORT = int(sys.argv[1]) if len(sys.argv) > 1 else 8770
+ADDRESS = sys.argv[2] if len(sys.argv) > 2 else '127.0.0.1'
+VIEWER = Path('/usr/share/novnc')
 SHOTS = Path('/home/cpbuild/evo-shots')
 # what may be passed on, to whom: car.py and fake-phone.py
 ALLOWED = {
@@ -42,7 +45,10 @@ class Panel(BaseHTTPRequestHandler):
         elif self.path == '/state':
             phone = running(r'fake-phone\.py run')
             call = (SHOTS / 'call').read_text().strip() if phone and (SHOTS / 'call').exists() else ''
-            self.answer(200, json.dumps({'idrive': running(r'HmiMain3D\.evo'), 'phone': phone, 'call': call}).encode())
+            self.answer(200, json.dumps({'idrive': running(r'HmiMain3D\.evo'), 'phone': phone, 'call': call,
+                                          'screen': bool(os.environ.get('EVO_X'))}).encode())
+        elif re.fullmatch(r'/(core|vendor)/[\w/-]+(\.[\w-]+)*\.js', self.path) and (VIEWER / self.path[1:]).is_file():
+            self.answer(200, (VIEWER / self.path[1:]).read_bytes(), 'text/javascript')
         else:
             self.answer(404)
 
@@ -71,7 +77,7 @@ class Server(ThreadingHTTPServer):
 
 os.chdir('/')
 try:
-    server = Server(('127.0.0.1', PORT), Panel)
+    server = Server((ADDRESS, PORT), Panel)
 except OSError as e:
     sys.exit(f'port {PORT}: {e.strerror}. Is the button window already running?')
 print(f'http://localhost:{PORT}', flush=True)

@@ -4,6 +4,8 @@
 /recordings/
 /listing.json
 /copy-progress.txt
+/evo-logs/
+/idrive.png
 rootfs*
 *.tar
 *.tar.gz

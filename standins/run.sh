@@ -4,6 +4,16 @@
 # Results: /home/cpbuild/evo-root/evo-out.log and pictures in /home/cpbuild/evo-shots.
 set -eu
 H=$(cd "$(dirname "$0")" && pwd); R=/home/cpbuild/evo-root; W=/home/cpbuild/evo-build; G=/home/cpbuild/arm-gfx/x
+[ -x /opt/cp-tools/gcc-4.7 ] || { echo "The tools are missing. Run Setup.cmd (Windows) or ./emulator.sh setup (Mac, Linux)."; exit 1; }
+if [ ! -e "$R/opt/hmi/bin/HmiMain3D" ]; then
+  [ ! -e "$R" ] || { echo "$R has no iDrive in it. Move it away first."; exit 1; }
+  COPY=; for c in "$H"/../car-*; do if [ -s "$c/rootfs.tar.gz" ] && grep -qsx opt/hmi/bin/HmiMain3D "$c/files.txt"; then COPY=$c; fi; done
+  [ -n "$COPY" ] || { echo 'There are no files from a car yet. Connect to the car and run "Copy from car.cmd" (Windows) or ./emulator.sh copy (Mac, Linux).'; exit 1; }
+  echo "unpacking $(basename "$COPY"), once"
+  rm -rf "$R.new"; mkdir -p "$R.new"; tar --ignore-zeros -xzf "$COPY/rootfs.tar.gz" -C "$R.new"
+  mkdir -p "$R.new/var" "$R.new/etc/dbus-1/session.d"; ln -s ../run "$R.new/var/run"
+  mv "$R.new" "$R"; rm -f "$W/built"
+fi
 mkdir -p "$W/wl" "$R/gl"; cd "$W"
 if [ -e built ] && [ -z "$(find "$H" -name '*.c' -newer built -o -name 'make-*.py' -newer built -o -name '*.?pp' -newer built -o -name run.sh -newer built; find "$H/../recordings" -name 'coding_*' -newer built 2>/dev/null)" ]; then
   echo "stand-ins unchanged"

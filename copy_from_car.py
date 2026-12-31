@@ -93,26 +93,40 @@ def cable():
     sys.exit('No connection over the cable. Check the cable and the ignition, then wait a few seconds.')
 
 
+def is_known():
+    return KNOWN.is_file() and b'SHA256:' in subprocess.run([SSH_DIR + 'ssh-keygen', '-F', HOST, '-f', str(KNOWN), '-l'],
+                                                            capture_output=True).stdout
+
+
+def meet(user, proxy):
+    print('First connection to this car. Type yes to trust it. If it asks for the password, type that too.')
+    KNOWN.parent.mkdir(mode=0o700, exist_ok=True)
+    command = [SSH_DIR + 'ssh', '-T', '-F', 'NUL' if WINDOWS else '/dev/null', '-o', 'ConnectTimeout=10',
+               '-o', 'UserKnownHostsFile=' + str(KNOWN), '-o', 'StrictHostKeyChecking=ask']
+    for option in proxy:
+        command += ['-o', option]
+    subprocess.run(command + [user + '@' + HOST, 'true'])
+    if not is_known():
+        sys.exit('The car is not trusted yet, so nothing was copied. Check the cable and the ignition, then try again.')
+
+
 def ssh_command():
-    if not KNOWN.is_file():
-        sys.exit('No trusted host key for the car. Connect to it once with ssh first.')
-    found = subprocess.run([SSH_DIR + 'ssh-keygen', '-F', HOST, '-f', str(KNOWN), '-l'],
-                           capture_output=True).stdout
-    if b'SHA256:' not in found:
-        sys.exit('No trusted host key for the car. Connect to it once with ssh first.')
+    user, password = login()
+    proxy = []
+    if MAC:
+        proxy = ['ProxyCommand=' + (os.environ.get('CAR_PROXY') or 'nc -G 10 -b %s %%h %%p' % cable())]
+    if not is_known():
+        meet(user, proxy)
     options = ['UserKnownHostsFile=' + str(KNOWN), 'StrictHostKeyChecking=yes', 'UpdateHostKeys=no', 'LogLevel=ERROR',
                'IdentitiesOnly=yes', 'IdentityFile=~/.ssh/bmw_entrynav2_ecdsa', 'ConnectTimeout=10',
                'ServerAliveInterval=10', 'ServerAliveCountMax=3', 'NumberOfPasswordPrompts=1',
-               'PreferredAuthentications=publickey,password']
-    user, password = login()
+               'PreferredAuthentications=publickey,password'] + proxy
     if password:
         # ssh runs askpass when it needs the password, so it is never part of a command line.
         os.environ.update(SSH_ASKPASS=str(HERE / ('askpass.cmd' if WINDOWS else 'askpass.sh')), SSH_ASKPASS_REQUIRE='force',
                           DISPLAY='none', COPY_PYTHON=sys.executable)
     else:
         options.append('BatchMode=yes')
-    if MAC:
-        options.append('ProxyCommand=' + (os.environ.get('CAR_PROXY') or 'nc -G 10 -b %s %%h %%p' % cable()))
     command = [SSH_DIR + 'ssh', '-T', '-F', 'NUL' if WINDOWS else '/dev/null']
     for option in options:
         command += ['-o', option]
